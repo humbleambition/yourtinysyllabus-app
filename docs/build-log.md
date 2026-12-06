@@ -135,3 +135,13 @@
   - Built free **Contributor Mode** for remote parents/grandparents: `JoinContributorScreen` (paste Family Invite Link, preview family name & kid roster, refresh remote `family_roster.json` when online) and `ContributorStudioScreen` (reusing Phase 2's Fast 2-Tap Upload, Photo Studio, Video Studio, and Kid Recipient Checkboxes, pushing `.ytscard` bundles straight to the shared Family Cloud folder).
   - Wired **"Join as Family Contributor (Free)"** into `OnboardingFlow` (Step 1) and behind the Parent Gate (`FamilyCloudScreen`), wired Family Cloud Sync bar into `ParentStudioTab`, and wired auto-sync + Contributor Mode routing into `YourTinySyllabusApp`.
   - Added unit & widget tests `test/contributor_and_offload_test.dart` (35/35 tests passing, `flutter analyze` clean).
+
+## Phase 3 / Milestone 3 — 2-Tier RevenueCat Paywall & 7-Day Offline Grace Period
+- **Date**: 2026-12-06
+- **Completed**:
+  - Built `lib/services/billing/entitlement_models.dart` (`SubscriptionTier` free/core/familyPro, `BillingPeriod`, `OfferingPackage` defaults, and `EntitlementSnapshot` with 7-day offline grace period logic).
+  - Built pluggable `BillingProvider` interface, `RevenueCatBillingProvider` adapter (reads `--dart-define=RC_IOS_API_KEY` and `RC_ANDROID_API_KEY`, zero hardcoded secrets, anonymous IDs only, zero AD_ID/IDFA), and deterministic `MockBillingProvider`.
+  - Built `EntitlementService` with atomic `entitlement_cache.json` persistence so offline devices continue honoring active Core/Family Pro tiers throughout the 7-day offline grace window.
+  - Built locked Parent Gate `PaywallScreen` (Core vs. Family Pro comparison, Monthly/Annual toggle, Restore Purchases button, "Remote Contributor Mode is always FREE" banner, and 2026 App Store / Google Play auto-renewal disclosure).
+  - Replaced Phase 1's Restore Purchases placeholder in `SuggestAndAboutTab` with live Subscription Plans & Restore Purchases, and wired `EntitlementService` through `ParentZoneScreen`, `FamilyCloudScreen`, and `YourTinySyllabusApp`.
+  - Added unit & widget tests `test/billing_paywall_test.dart` (38/38 tests passing, `flutter analyze` clean).

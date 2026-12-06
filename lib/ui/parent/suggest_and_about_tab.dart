@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/app_settings.dart';
+import '../../services/billing/entitlement_models.dart';
+import '../../services/billing/entitlement_service.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
+import 'paywall_screen.dart';
 
 /// Parent Zone Tab 4: "Suggest a Topic or Game" (strictly anonymous) +
-/// About & Compliance (Restore Purchases placeholder, Export/Import Backup,
-/// Privacy Policy, Support email, CC BY / CC BY-SA Credits).
+/// About & Compliance (2-Tier Subscription & Restore Purchases, Export/Import
+/// Backup, Privacy Policy, Support email, CC BY / CC BY-SA Credits).
 class SuggestAndAboutTab extends StatefulWidget {
   const SuggestAndAboutTab({
     super.key,
@@ -15,12 +18,16 @@ class SuggestAndAboutTab extends StatefulWidget {
     required this.stateStore,
     required this.suggestionService,
     required this.onSettingsChanged,
+    this.entitlementService,
+    this.onEntitlementUpdated,
   });
 
   final AppSettings settings;
   final AppStateStore stateStore;
   final SuggestionService suggestionService;
   final void Function(AppSettings updated) onSettingsChanged;
+  final EntitlementService? entitlementService;
+  final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
   @override
   State<SuggestAndAboutTab> createState() => _SuggestAndAboutTabState();
@@ -215,14 +222,71 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
         Card(
           child: Column(
             children: [
+              if (widget.entitlementService != null) ...[
+                ListTile(
+                  key: const ValueKey('about-manage-plan-tile'),
+                  leading: const Icon(Icons.workspace_premium_rounded,
+                      color: Color(0xFF4F46E5)),
+                  title: const Text('Subscription Plans (Core & Family Pro)'),
+                  subtitle: Text(
+                    switch (widget.entitlementService!.effectiveTier()) {
+                      SubscriptionTier.familyPro =>
+                        'Active: Family Pro (7-day offline grace enabled)',
+                      SubscriptionTier.core => 'Active: Core',
+                      SubscriptionTier.free =>
+                        'Upgrade for full offline library & Family Cloud Sync',
+                    },
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => PaywallScreen(
+                          entitlementService: widget.entitlementService!,
+                          onEntitlementUpdated: (snap) {
+                            widget.onEntitlementUpdated?.call(snap);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+              ],
               ListTile(
+                key: const ValueKey('about-restore-purchases-tile'),
                 leading: const Icon(Icons.restore_rounded),
                 title: const Text('Restore Purchases'),
-                subtitle: const Text('Coming in Phase 3 (Family Pro)'),
-                onTap: () => _showInfoDialog(
-                  'Restore Purchases',
-                  'In-app purchase restoration will be enabled in Phase 3 when Family Pro launches.',
+                subtitle: const Text(
+                  'Restore Core or Family Pro from App Store / Google Play',
                 ),
+                onTap: () async {
+                  final service = widget.entitlementService;
+                  if (service == null) return;
+                  try {
+                    final restored = await service.restore();
+                    widget.onEntitlementUpdated?.call(restored);
+                    if (!context.mounted) return;
+                    final tier = restored.effectiveTierAt(DateTime.now());
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          tier == SubscriptionTier.free
+                              ? 'No active purchases found to restore.'
+                              : 'Restored plan: ${tier.name}',
+                        ),
+                      ),
+                    );
+                    setState(() {});
+                  } catch (err) {
+                    if (!context.mounted) return;
+                    _showInfoDialog(
+                      'Restore Purchases',
+                      'Could not reach store right now: $err',
+                    );
+                  }
+                },
               ),
               const Divider(height: 1),
               ListTile(

@@ -18,6 +18,8 @@ import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
 import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
+import 'services/billing/billing_provider.dart';
+import 'services/billing/entitlement_service.dart';
 import 'services/family_cloud/family_cloud_models.dart';
 import 'services/family_cloud/family_cloud_provider.dart';
 import 'services/family_cloud/family_cloud_sync_service.dart';
@@ -44,6 +46,7 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.suggestionService,
     this.offlineStorageManager,
     this.familyCloudProviderFactory,
+    this.billingProvider,
   });
 
   final SmartWakeLockController? wakeLockController;
@@ -53,6 +56,7 @@ class YourTinySyllabusApp extends StatefulWidget {
   final OfflineStorageManager? offlineStorageManager;
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
+  final BillingProvider? billingProvider;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -72,6 +76,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   OfflineStorageManager? _storageManager;
   ParentStudioRepository? _studioRepository;
   FamilyCloudSyncService? _familySyncService;
+  EntitlementService? _entitlementService;
   String _activeCloudEndpointKey = '';
 
   bool _ownsWakeLock = false;
@@ -151,6 +156,12 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     );
     _studioRepository = ParentStudioRepository(storage: _storageManager!);
     _parentStudioCards = await _studioRepository!.listCards();
+    _entitlementService = EntitlementService(
+      provider: widget.billingProvider ?? const RevenueCatBillingProvider(),
+      stateDir: Directory(p.join(_storageManager!.rootDir.path, 'billing')),
+    );
+    await _entitlementService!.initialize();
+    unawaited(_entitlementService!.refresh());
 
     if (!mounted) return;
 
@@ -456,6 +467,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           onSyncFamilyCloud: _syncFamilyCloud,
           familyCloudProviderFactory: widget.familyCloudProviderFactory,
           onOpenContributorJoin: () => unawaited(_openJoinContributor()),
+          entitlementService: _entitlementService,
         ),
       ),
     );
@@ -570,6 +582,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               onSyncFamilyCloud: _syncFamilyCloud,
               familyCloudProviderFactory: widget.familyCloudProviderFactory,
               onOpenContributorJoin: () => unawaited(_openJoinContributor()),
+              entitlementService: _entitlementService,
               isParentDeviceHome: true,
               onPreviewKidFeed: () {
                 setState(() {

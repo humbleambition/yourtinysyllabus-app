@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/parent_studio_card.dart';
+import '../../services/billing/entitlement_models.dart';
+import '../../services/billing/entitlement_service.dart';
 import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
 import '../../services/suggestion_service.dart';
@@ -11,6 +13,7 @@ import '../../studio/studio_media_services.dart';
 import '../studio/parent_studio_tab.dart';
 import 'content_controls_tab.dart';
 import 'family_cloud_screen.dart';
+import 'paywall_screen.dart';
 import 'profiles_tab.dart';
 import 'recently_seen_tab.dart';
 import 'suggest_and_about_tab.dart';
@@ -36,8 +39,8 @@ class ParentZoneScreen extends StatefulWidget {
     this.onSyncFamilyCloud,
     this.familyCloudProviderFactory,
     this.onOpenContributorJoin,
-    this.isFamilyPro = true,
-    this.onOpenPaywall,
+    this.entitlementService,
+    this.onEntitlementUpdated,
   });
 
   final AppSettings initialSettings;
@@ -62,8 +65,8 @@ class ParentZoneScreen extends StatefulWidget {
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
   final VoidCallback? onOpenContributorJoin;
-  final bool isFamilyPro;
-  final VoidCallback? onOpenPaywall;
+  final EntitlementService? entitlementService;
+  final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
   @override
   State<ParentZoneScreen> createState() => _ParentZoneScreenState();
@@ -85,6 +88,22 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     widget.onSettingsChanged(updated);
   }
 
+  void _openPaywall() {
+    final service = widget.entitlementService;
+    if (service == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PaywallScreen(
+          entitlementService: service,
+          onEntitlementUpdated: (snap) {
+            widget.onEntitlementUpdated?.call(snap);
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    );
+  }
+
   void _openFamilyCloud() {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -94,8 +113,9 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           onSyncNow: widget.onSyncFamilyCloud,
           providerFactory: widget.familyCloudProviderFactory,
           onOpenContributorJoin: widget.onOpenContributorJoin,
-          isFamilyPro: widget.isFamilyPro,
-          onOpenPaywall: widget.onOpenPaywall,
+          isFamilyPro: widget.entitlementService?.hasFamilyPro() ?? true,
+          onOpenPaywall:
+              widget.entitlementService != null ? _openPaywall : null,
         ),
       ),
     );
@@ -175,6 +195,11 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
             stateStore: widget.stateStore,
             suggestionService: widget.suggestionService,
             onSettingsChanged: _applySettings,
+            entitlementService: widget.entitlementService,
+            onEntitlementUpdated: (snap) {
+              widget.onEntitlementUpdated?.call(snap);
+              if (mounted) setState(() {});
+            },
           ),
       },
       bottomNavigationBar: NavigationBar(
