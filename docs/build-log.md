@@ -145,3 +145,12 @@
   - Built locked Parent Gate `PaywallScreen` (Core vs. Family Pro comparison, Monthly/Annual toggle, Restore Purchases button, "Remote Contributor Mode is always FREE" banner, and 2026 App Store / Google Play auto-renewal disclosure).
   - Replaced Phase 1's Restore Purchases placeholder in `SuggestAndAboutTab` with live Subscription Plans & Restore Purchases, and wired `EntitlementService` through `ParentZoneScreen`, `FamilyCloudScreen`, and `YourTinySyllabusApp`.
   - Added unit & widget tests `test/billing_paywall_test.dart` (38/38 tests passing, `flutter analyze` clean).
+
+## Phase 3 / Milestone 4 — 2026 App Store & Google Play Store Readiness Polish
+- **Date**: 2026-12-06
+- **Completed**:
+  - Added Apple 2026 Privacy Manifest `ios/Runner/PrivacyInfo.xcprivacy` (`NSPrivacyTracking = false`, empty `NSPrivacyCollectedDataTypes`, approved reason codes `C617.1`, `CA92.1`, `E174.1`).
+  - Added `ITSAppUsesNonExemptEncryption = false` and parent-friendly Kids-Category permission usage descriptions (`NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSMicrophoneUsageDescription`) to `ios/Runner/Info.plist`.
+  - Updated `android/app/src/main/AndroidManifest.xml` with `ACCESS_NETWORK_STATE` while preserving explicit `AD_ID` removal (`tools:node="remove"`) and loopback-only `network_security_config.xml`.
+  - Added `docs/store-readiness-checklist.md` with Apple Kids Category, Google Play Families Policy, Privacy Nutrition Label / Data Safety answers, and RevenueCat `--dart-define` release build instructions.
+  - Added automated compliance audit test suite `test/store_compliance_test.dart` verifying manifest/plist/privacy manifest, zero tracking/OAuth SDKs in `pubspec.yaml`, and strict Traditional Chinese (`zh-TW`) across `lib/` (43/43 tests passing, `flutter analyze` clean).

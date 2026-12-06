@@ -26,6 +26,14 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Used only inside the locked Parent Studio so parents can capture private family photos and videos stored on-device.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Used only inside the locked Parent Studio so parents can select family photos and videos to create private learning cards.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used only inside the locked Parent Studio so parents can record private voice greetings and sound hotspots for their child.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
