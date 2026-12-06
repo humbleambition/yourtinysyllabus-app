@@ -54,3 +54,21 @@
     4. `SuggestAndAboutTab`: Anonymous **"Suggest a Topic or Game"** form (`idea` + optional age band `2–3` / `4–5` / `6–8` ONLY, via `SuggestionService` with configurable webhook + offline queue fallback) plus Restore Purchases placeholder (Phase 3), Export/Import local JSON backup, Privacy Policy, Support email, and CC BY / CC BY-SA Credits.
   - Wired full end-to-end app lifecycle in `lib/app.dart` (onboarding -> Kid Feed / Topic Picker -> Goodnight screen -> Parent Gate -> Parent Zone) and added `TopicPickerView`.
   - Added unit tests for anonymous suggestion payloads and local backup export/import.
+
+---
+
+# Phase 2 — Parent Studio ("Made by You")
+
+## Phase 2 Assumptions & Architecture Decisions
+- **`.ytscard` Format**: Standard ZIP archive containing `manifest.json`, generated self-contained HTML5 `index.html` (wired to Phase 1's `window.YtsBridge` + `ytsOnActive`/`ytsOnInactive`/`yts:pause`), `media.<ext>`, and optional `audio/<clip>.<ext>` voice recordings.
+- **Zero-Bloat Audio & Video**: Built-in SFX (`boing`, `giggle`, `bark`, `trumpet`, `pop`, `applause`, `whoosh`) and mood music loops (`upbeat`, `silly`, `calm`, `adventure`) are synthesized offline via Web Audio API inside each `.ytscard`'s `index.html` (zero copyright risk, tiny bundle footprint). Video Studio trims/mutes/adds music & SFX via HTML5 `<video>` + Web Audio parameters instead of bundling native FFmpeg.
+- **100% On-Device**: All Parent Studio bundles live in isolated Bucket 2 (`parent_studio`), strictly respecting the parent's storage cap without ever touching Bucket 1 (`library_bank`).
+
+## Phase 2 / Milestone 1 — `.ytscard` Bundle Format, Bucket 2 Integration & Parent Device Mode
+- **Date**: 2026-12-05
+- **Completed**:
+  - Created `ParentStudioCardManifest`, `PhotoCropConfig`, `PhotoHotspot`, `PhotoSticker`, `VideoTrimConfig`, `VideoSfxEvent`, and `StudioAudioLibrary`.
+  - Built `YtsCardHtmlGenerator` (self-contained HTML5 player for Photo Studio and Video Studio cards) and `YtsCardBundler` (ZIP pack/unpack with strict Zip Slip protection).
+  - Extended `OfflineStorageManager` with Bucket 2 delete/dir helpers and built `ParentStudioRepository` (save, list, update metadata/recipients, delete, cap warning check, `.ytscard` export/import).
+  - Added `parentDeviceMode` to `AppSettings`, toggle in `ContentControlsTab`, and direct launch into `ParentZoneScreen` with one-tap **Preview Kid Feed** button in `app.dart`.
+  - Added `test/parent_studio_bundle_test.dart` (21/21 tests passing, `flutter analyze` clean).

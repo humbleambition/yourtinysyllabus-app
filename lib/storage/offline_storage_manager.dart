@@ -117,6 +117,13 @@ class OfflineStorageManager {
       _bucket1Index.values.fold(0, (sum, r) => sum + r.sizeBytes);
   int get parentStudioUsedBytes =>
       _bucket2Index.values.fold(0, (sum, r) => sum + r.sizeBytes);
+  int get parentStudioRemainingBytes {
+    final rem = parentStudioCapBytes - parentStudioUsedBytes;
+    return rem < 0 ? 0 : rem;
+  }
+
+  Directory parentStudioCardDir(String cardId) =>
+      Directory(p.join(parentStudioBucketDir.path, cardId));
 
   List<StoredCardRecord> get libraryRecords =>
       List.unmodifiable(_bucket1Index.values);
@@ -310,6 +317,21 @@ class OfflineStorageManager {
   Future<bool> hasParentStudioCard(String cardId) async {
     if (!_bucket2Index.containsKey(cardId)) return false;
     return Directory(p.join(parentStudioBucketDir.path, cardId)).exists();
+  }
+
+  /// Deletes a Parent Studio card from Bucket 2 (never touches Bucket 1).
+  Future<bool> deleteParentStudioCard(String cardId) async {
+    final removed = _bucket2Index.remove(cardId);
+    final dir = parentStudioCardDir(cardId);
+    final existed = await dir.exists();
+    if (existed) {
+      await dir.delete(recursive: true);
+    }
+    if (removed != null || existed) {
+      await _saveIndex(_bucket2IndexFile, _bucket2Index);
+      return true;
+    }
+    return false;
   }
 
   Future<List<String>> _evictBucket1LruIfNeeded({String? protectedCardId}) async {

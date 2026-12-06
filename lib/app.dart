@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'core/goodnight_timer.dart';
 import 'core/orientation_manager.dart';
@@ -16,6 +19,8 @@ import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
 import 'services/suggestion_service.dart';
 import 'storage/app_state_store.dart';
+import 'storage/offline_storage_manager.dart';
+import 'storage/parent_studio_repository.dart';
 import 'ui/gate/goodnight_screen.dart';
 import 'ui/gate/parent_gate.dart';
 import 'ui/onboarding/onboarding_flow.dart';
@@ -30,12 +35,14 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.cardServer,
     this.stateStore,
     this.suggestionService,
+    this.offlineStorageManager,
   });
 
   final SmartWakeLockController? wakeLockController;
   final LocalCardServer? cardServer;
   final AppStateStore? stateStore;
   final SuggestionService? suggestionService;
+  final OfflineStorageManager? offlineStorageManager;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -52,11 +59,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   late final VoicePlayer _voicePlayer;
   late final PresentationEngine _engine;
   late final GoodnightTimerController _goodnightTimer;
+  OfflineStorageManager? _storageManager;
+  ParentStudioRepository? _studioRepository;
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
   bool _ready = false;
   bool _goodnightActive = false;
+  bool _previewingKidFeedInParentMode = false;
   String? _selectedTopicFilter;
 
   AppSettings _settings = const AppSettings();
@@ -102,6 +112,32 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   Future<void> _bootstrap() async {
     await _cardServer.start();
     final loaded = await _stateStore.load();
+
+    if (widget.offlineStorageManager != null) {
+      _storageManager = widget.offlineStorageManager!;
+    } else {
+      final docs = await getApplicationDocumentsDirectory();
+      _storageManager = OfflineStorageManager(
+        rootDir: Directory(p.join(docs.path, 'yts_offline_buckets')),
+        bankDuration: loaded.offlineBankDuration,
+        parentStudioCapBytes: loaded.parentStudioCapBytes,
+      );
+    }
+    await _storageManager!.initialize();
+    await _storageManager!.updateQuotas(
+      bankDuration: loaded.offlineBankDuration,
+      parentStudioCapBytes: loaded.parentStudioCapBytes,
+    );
+    _cardServer.registerLocalBucket(
+      'library_bank',
+      _storageManager!.libraryBucketDir,
+    );
+    _cardServer.registerLocalBucket(
+      'parent_studio',
+      _storageManager!.parentStudioBucketDir,
+    );
+    _studioRepository = ParentStudioRepository(storage: _storageManager!);
+
     if (!mounted) return;
 
     _settings = loaded;
@@ -109,7 +145,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _rebuildFeedQueue();
 
     setState(() => _ready = true);
-    if (_settings.onboardingCompleted) {
+    if (_settings.onboardingCompleted && !_settings.parentDeviceMode) {
       unawaited(_wakeLock.markCardActive());
     }
   }
@@ -148,8 +184,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   void _updateSettings(AppSettings updated, {bool rebuildQueue = true}) {
     final timerChanged =
         updated.goodnightTimerMode != _settings.goodnightTimerMode;
+    final quotaChanged =
+        updated.offlineBankDuration != _settings.offlineBankDuration ||
+            updated.parentStudioCapMb != _settings.parentStudioCapMb;
     setState(() {
       _settings = updated;
+      if (!updated.parentDeviceMode) {
+        _previewingKidFeedInParentMode = false;
+      }
       if (timerChanged) {
         _goodnightActive = false;
         _goodnightTimer.configure(updated.goodnightTimerMode);
@@ -158,6 +200,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         _rebuildFeedQueue();
       }
     });
+    if (quotaChanged && _storageManager != null) {
+      unawaited(
+        _storageManager!.updateQuotas(
+          bankDuration: updated.offlineBankDuration,
+          parentStudioCapBytes: updated.parentStudioCapBytes,
+        ),
+      );
+    }
     unawaited(_stateStore.save(updated));
   }
 
@@ -208,6 +258,11 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       return;
     }
 
+    if (_settings.parentDeviceMode && _previewingKidFeedInParentMode) {
+      setState(() => _previewingKidFeedInParentMode = false);
+      return;
+    }
+
     final parentContext = _navigatorKey.currentContext;
     if (parentContext == null || !parentContext.mounted) return;
 
@@ -217,6 +272,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           initialSettings: _settings,
           stateStore: _stateStore,
           suggestionService: _suggestionService,
+          studioRepository: _studioRepository,
           onSettingsChanged: (updated) => _updateSettings(updated),
         ),
       ),
@@ -292,6 +348,24 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           if (!_settings.onboardingCompleted ||
               _settings.activeProfile == null) {
             return OnboardingFlow(onComplete: _handleOnboardingComplete);
+          }
+
+          if (_settings.parentDeviceMode && !_previewingKidFeedInParentMode) {
+            return ParentZoneScreen(
+              initialSettings: _settings,
+              stateStore: _stateStore,
+              suggestionService: _suggestionService,
+              studioRepository: _studioRepository,
+              onSettingsChanged: (updated) => _updateSettings(updated),
+              isParentDeviceHome: true,
+              onPreviewKidFeed: () {
+                setState(() {
+                  _previewingKidFeedInParentMode = true;
+                  _rebuildFeedQueue();
+                });
+                unawaited(_wakeLock.markCardActive());
+              },
+            );
           }
 
           final activeProfile = _settings.activeProfile!;

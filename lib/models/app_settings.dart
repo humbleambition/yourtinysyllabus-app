@@ -36,6 +36,7 @@ class AppSettings {
     this.goodnightTimerMode = GoodnightTimerMode.off,
     this.offlineBankDuration = OfflineBankDuration.min30,
     this.parentStudioCapMb = 250,
+    this.parentDeviceMode = false,
     this.suggestionWebhookUrl = '',
   });
 
@@ -46,6 +47,7 @@ class AppSettings {
   final GoodnightTimerMode goodnightTimerMode;
   final OfflineBankDuration offlineBankDuration;
   final int parentStudioCapMb;
+  final bool parentDeviceMode;
   final String suggestionWebhookUrl;
 
   int get parentStudioCapBytes => parentStudioCapMb * 1024 * 1024;
@@ -90,6 +92,7 @@ class AppSettings {
     GoodnightTimerMode? goodnightTimerMode,
     OfflineBankDuration? offlineBankDuration,
     int? parentStudioCapMb,
+    bool? parentDeviceMode,
     String? suggestionWebhookUrl,
   }) {
     return AppSettings(
@@ -100,6 +103,7 @@ class AppSettings {
       goodnightTimerMode: goodnightTimerMode ?? this.goodnightTimerMode,
       offlineBankDuration: offlineBankDuration ?? this.offlineBankDuration,
       parentStudioCapMb: parentStudioCapMb ?? this.parentStudioCapMb,
+      parentDeviceMode: parentDeviceMode ?? this.parentDeviceMode,
       suggestionWebhookUrl: suggestionWebhookUrl ?? this.suggestionWebhookUrl,
     );
   }
@@ -113,6 +117,7 @@ class AppSettings {
         'goodnightTimerMode': goodnightTimerMode.name,
         'offlineBankDuration': offlineBankDuration.name,
         'parentStudioCapMb': parentStudioCapMb,
+        'parentDeviceMode': parentDeviceMode,
         'suggestionWebhookUrl': suggestionWebhookUrl,
       };
 
@@ -148,6 +153,7 @@ class AppSettings {
       goodnightTimerMode: parseTimer(json['goodnightTimerMode']?.toString()),
       offlineBankDuration: parseBank(json['offlineBankDuration']?.toString()),
       parentStudioCapMb: (json['parentStudioCapMb'] as num?)?.toInt() ?? 250,
+      parentDeviceMode: (json['parentDeviceMode'] as bool?) ?? false,
       suggestionWebhookUrl: (json['suggestionWebhookUrl'] ?? '').toString(),
     );
   }

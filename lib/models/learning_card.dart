@@ -26,6 +26,7 @@ class LearningCard {
     this.bundleFolder,
     this.minAppVersion = '1.0.0',
     this.localizedTitles = const {},
+    this.recipientProfileIds = const [],
   });
 
   final String id;
@@ -46,6 +47,18 @@ class LearningCard {
 
   final String minAppVersion;
   final Map<String, String> localizedTitles;
+
+  /// Recipient Kid Profile IDs for [CardSourceBucket.parentStudio] cards.
+  /// Empty or containing `'all'` means visible to all kids.
+  final List<String> recipientProfileIds;
+
+  bool isVisibleToProfile(String profileId) {
+    if (source != CardSourceBucket.parentStudio) return true;
+    if (recipientProfileIds.isEmpty || recipientProfileIds.contains('all')) {
+      return true;
+    }
+    return recipientProfileIds.contains(profileId);
+  }
 
   bool get isEligibleForFeed {
     if (source == CardSourceBucket.parentStudio) return true;

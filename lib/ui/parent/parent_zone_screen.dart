@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/app_settings.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
+import '../../storage/parent_studio_repository.dart';
 import 'content_controls_tab.dart';
 import 'profiles_tab.dart';
 import 'recently_seen_tab.dart';
@@ -16,12 +17,18 @@ class ParentZoneScreen extends StatefulWidget {
     required this.stateStore,
     required this.suggestionService,
     required this.onSettingsChanged,
+    this.studioRepository,
+    this.isParentDeviceHome = false,
+    this.onPreviewKidFeed,
   });
 
   final AppSettings initialSettings;
   final AppStateStore stateStore;
   final SuggestionService suggestionService;
   final void Function(AppSettings updated) onSettingsChanged;
+  final ParentStudioRepository? studioRepository;
+  final bool isParentDeviceHome;
+  final VoidCallback? onPreviewKidFeed;
 
   @override
   State<ParentZoneScreen> createState() => _ParentZoneScreenState();
@@ -48,15 +55,29 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Parent Zone',
-          style: TextStyle(fontWeight: FontWeight.w800),
+        title: Text(
+          widget.isParentDeviceHome ? 'Parent Studio & Zone' : 'Parent Zone',
+          style: const TextStyle(fontWeight: FontWeight.w800),
         ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          tooltip: 'Back to Kid Feed',
-          onPressed: () => Navigator.of(context).pop(),
-        ),
+        automaticallyImplyLeading: false,
+        leading: widget.isParentDeviceHome
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                tooltip: 'Back to Kid Feed',
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+        actions: [
+          if (widget.isParentDeviceHome && widget.onPreviewKidFeed != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilledButton.tonalIcon(
+                onPressed: widget.onPreviewKidFeed,
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('Preview Kid Feed'),
+              ),
+            ),
+        ],
       ),
       body: switch (_tabIndex) {
         0 => ProfilesTab(

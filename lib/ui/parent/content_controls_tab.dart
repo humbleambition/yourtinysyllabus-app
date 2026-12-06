@@ -170,6 +170,21 @@ class ContentControlsTab extends StatelessWidget {
                     );
                   }).toList(),
                 ),
+                const SizedBox(height: 16),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Parent Device Mode',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Open directly into Parent Studio & Parent Zone on launch (for a parent’s own phone), with a one-tap Preview Kid Feed button.',
+                  ),
+                  value: settings.parentDeviceMode,
+                  onChanged: (v) => onSettingsChanged(
+                    settings.copyWith(parentDeviceMode: v),
+                  ),
+                ),
               ],
             ),
           ),
