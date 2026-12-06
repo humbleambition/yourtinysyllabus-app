@@ -92,3 +92,10 @@
     - **Peekaboo Reveal**: Toggle switch with live cloud-overlay preview; compiles into rub/tap-to-reveal HTML5 canvas firing `lock_swipe`/`unlock_swipe`.
   - Wired `PhotoStudioScreen` into `ParentStudioTab`'s **Customize / Make It Fun** flow.
   - Added widget & HTML verification test `test/photo_studio_test.dart` (23/23 tests passing, `flutter analyze` clean).
+
+## Phase 2 / Milestone 4 — Fun Video Studio (Trim, Mute, Music & Sound Effects)
+- **Date**: 2026-12-05
+- **Completed**:
+  - Built `VideoStudioScreen` with `video_player` preview (plus graceful headless timeline fallback), draggable Start/End trim handles, **Mute Original Audio** switch, **Loop Trimmed Clip** toggle (never auto-advances), 4 background music mood loops (`upbeat`, `silly`, `calm`, `adventure`) with volume balance slider, and timestamped SFX drops (`boing`, `giggle`, `applause`, `whoosh`).
+  - Wired `VideoStudioScreen` into `ParentStudioTab`'s **Customize / Make It Fun** flow.
+  - Added widget & HTML verification test `test/video_studio_test.dart` (24/24 tests passing, `flutter analyze` clean).

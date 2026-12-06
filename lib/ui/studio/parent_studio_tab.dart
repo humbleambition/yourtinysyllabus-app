@@ -8,6 +8,7 @@ import '../../studio/studio_media_services.dart';
 import 'photo_studio_screen.dart';
 import 'quick_save_sheet.dart';
 import 'recipient_selector.dart';
+import 'video_studio_screen.dart';
 
 /// Parent Studio ("Made by You") Hub inside Parent Zone.
 /// Shows Bucket 2 storage usage, a big "+ Add Photo / Video" CTA, and a grid of
@@ -202,6 +203,18 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
             repository: widget.repository,
             initialExtraAudio: extraAudioFiles,
             voiceRecorder: widget.voiceRecorder,
+          ),
+        ),
+      );
+    }
+    if (media.type == StudioCardType.video) {
+      return Navigator.of(ctx).push<ParentStudioCardManifest>(
+        MaterialPageRoute(
+          builder: (_) => VideoStudioScreen(
+            draftManifest: draftManifest,
+            media: media,
+            repository: widget.repository,
+            initialExtraAudio: extraAudioFiles,
           ),
         ),
       );
