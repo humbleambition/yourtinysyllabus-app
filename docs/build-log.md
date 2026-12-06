@@ -107,3 +107,23 @@
   - Enhanced `LocalCardServer` with video/audio MIME types (`.mp4`, `.mov`, `.webm`, `.m4a`, `.aac`) and HTTP `Range` (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`) support so trimmed HTML5 `<video>` seeking works cleanly on iOS WKWebView and Android WebView.
   - Wired `YourTinySyllabusApp` to merge Bucket 2 Parent Studio cards into the Kid Feed queue, reload automatically on Studio edits, and provide full-screen single-card preview inside Parent Studio.
   - Added integration tests `test/phase2_feed_integration_test.dart` (26/26 tests passing, `flutter analyze` clean).
+
+---
+
+# Phase 3 — Family Cloud Sync, Contributor Mode, RevenueCat Paywall & 2026 Store Readiness
+
+## Phase 3 Assumptions & Architecture Decisions
+- **Bring Your Own Family Cloud**: Uses a pluggable `FamilyCloudProvider` abstraction with a production-ready WebDAV / Private HTTPS Folder provider (`WebDavFamilyCloudProvider`) using standard HTTPS `PROPFIND`/`GET`/`PUT`/`DELETE` via `package:http` — zero company servers, zero unapproved third-party OAuth SDKs.
+- **Compact Family Invite**: Encoded as `ytsfamily://join?v=1&d=<base64url(gzip(json))>` carrying the HTTPS folder endpoint, optional credentials/token, family name, and lightweight kid nickname/avatar roster (`FamilyKidRosterEntry`) so remote relatives can connect in one paste without accounts or logins.
+- **Auto-Offload Safety**: Bucket 2 Auto-Offload only ever evicts oldest local cards that are verified as synced in Family Cloud (`isCardSyncedToCloud`), never touches Bucket 1, and never evicts unsynced local-only cards.
+- **2-Tier Paywall & Offline Grace**: RevenueCat adapter reads platform API keys via `--dart-define=RC_IOS_API_KEY` / `RC_ANDROID_API_KEY` (never hardcoded), uses anonymous IDs with zero PII/AD_ID, and enforces a 7-day offline grace period backed by cached `EntitlementSnapshot`. Remote Contributor Mode remains 100% free.
+
+## Phase 3 / Milestone 1 — Cross-Platform Family Cloud Sync Engine
+- **Date**: 2026-12-06
+- **Completed**:
+  - Created `FamilyCloudConfig`, `FamilyKidRosterEntry`, `FamilyInvitePayload` (`ytsfamily://join?v=1&d=...` with HTTPS enforcement), `RemoteCardEntry`, `SyncedCardMeta`, and `FamilySyncResult` in `lib/services/family_cloud/family_cloud_models.dart`.
+  - Built pluggable `FamilyCloudProvider` interface, production `WebDavFamilyCloudProvider` (HTTPS `PROPFIND`/`GET`/`PUT`/`DELETE` + namespace-agnostic 207 XML parser), and deterministic `InMemoryFamilyCloudProvider`.
+  - Built `FamilyCloudSyncService` with equal publishing rights (no gatekeeper), incremental ETag tracking (`family_sync_state.json`), Zip Slip validation via `YtsCardBundler`, `recipient_profile_ids` filtering, Wi-Fi-only guard, and automatic offline retry queue.
+  - Built locked Parent Gate `FamilyCloudScreen` for configuring WebDAV, testing connection, triggering sync, and generating/copying/sharing Family Invite Links.
+  - Extended `AppSettings` (`schemaVersion: 2`) with `familyCloudConfig`, `contributorMode`, `autoOffloadBucket2`, and `contributorKidRoster`.
+  - Added unit tests `test/family_cloud_sync_test.dart` (32/32 tests passing, `flutter analyze` clean).

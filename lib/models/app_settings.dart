@@ -1,3 +1,4 @@
+import '../services/family_cloud/family_cloud_models.dart';
 import 'kid_profile.dart';
 
 enum StartOnMode {
@@ -37,6 +38,10 @@ class AppSettings {
     this.offlineBankDuration = OfflineBankDuration.min30,
     this.parentStudioCapMb = 250,
     this.parentDeviceMode = false,
+    this.contributorMode = false,
+    this.autoOffloadBucket2 = true,
+    this.familyCloudConfig = const FamilyCloudConfig(),
+    this.contributorKidRoster = const [],
     this.suggestionWebhookUrl = '',
   });
 
@@ -48,6 +53,10 @@ class AppSettings {
   final OfflineBankDuration offlineBankDuration;
   final int parentStudioCapMb;
   final bool parentDeviceMode;
+  final bool contributorMode;
+  final bool autoOffloadBucket2;
+  final FamilyCloudConfig familyCloudConfig;
+  final List<FamilyKidRosterEntry> contributorKidRoster;
   final String suggestionWebhookUrl;
 
   int get parentStudioCapBytes => parentStudioCapMb * 1024 * 1024;
@@ -93,6 +102,10 @@ class AppSettings {
     OfflineBankDuration? offlineBankDuration,
     int? parentStudioCapMb,
     bool? parentDeviceMode,
+    bool? contributorMode,
+    bool? autoOffloadBucket2,
+    FamilyCloudConfig? familyCloudConfig,
+    List<FamilyKidRosterEntry>? contributorKidRoster,
     String? suggestionWebhookUrl,
   }) {
     return AppSettings(
@@ -104,12 +117,16 @@ class AppSettings {
       offlineBankDuration: offlineBankDuration ?? this.offlineBankDuration,
       parentStudioCapMb: parentStudioCapMb ?? this.parentStudioCapMb,
       parentDeviceMode: parentDeviceMode ?? this.parentDeviceMode,
+      contributorMode: contributorMode ?? this.contributorMode,
+      autoOffloadBucket2: autoOffloadBucket2 ?? this.autoOffloadBucket2,
+      familyCloudConfig: familyCloudConfig ?? this.familyCloudConfig,
+      contributorKidRoster: contributorKidRoster ?? this.contributorKidRoster,
       suggestionWebhookUrl: suggestionWebhookUrl ?? this.suggestionWebhookUrl,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'profiles': profiles.map((p) => p.toJson()).toList(),
         'activeProfileId': activeProfileId,
         'onboardingCompleted': onboardingCompleted,
@@ -118,6 +135,11 @@ class AppSettings {
         'offlineBankDuration': offlineBankDuration.name,
         'parentStudioCapMb': parentStudioCapMb,
         'parentDeviceMode': parentDeviceMode,
+        'contributorMode': contributorMode,
+        'autoOffloadBucket2': autoOffloadBucket2,
+        'familyCloudConfig': familyCloudConfig.toJson(),
+        'contributorKidRoster':
+            contributorKidRoster.map((k) => k.toJson()).toList(),
         'suggestionWebhookUrl': suggestionWebhookUrl,
       };
 
@@ -127,6 +149,17 @@ class AppSettings {
         .whereType<Map<String, dynamic>>()
         .map(KidProfile.fromJson)
         .toList();
+
+    final rawRoster = (json['contributorKidRoster'] as List?) ?? const [];
+    final roster = rawRoster
+        .whereType<Map<String, dynamic>>()
+        .map(FamilyKidRosterEntry.fromJson)
+        .toList();
+
+    final rawCloud = json['familyCloudConfig'];
+    final cloudConfig = rawCloud is Map<String, dynamic>
+        ? FamilyCloudConfig.fromJson(rawCloud)
+        : const FamilyCloudConfig();
 
     StartOnMode parseStartMode(String? v) => StartOnMode.values.firstWhere(
           (e) => e.name == v,
@@ -154,6 +187,10 @@ class AppSettings {
       offlineBankDuration: parseBank(json['offlineBankDuration']?.toString()),
       parentStudioCapMb: (json['parentStudioCapMb'] as num?)?.toInt() ?? 250,
       parentDeviceMode: (json['parentDeviceMode'] as bool?) ?? false,
+      contributorMode: (json['contributorMode'] as bool?) ?? false,
+      autoOffloadBucket2: (json['autoOffloadBucket2'] as bool?) ?? true,
+      familyCloudConfig: cloudConfig,
+      contributorKidRoster: roster,
       suggestionWebhookUrl: (json['suggestionWebhookUrl'] ?? '').toString(),
     );
   }

@@ -1,25 +1,22 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-05 23:18 by Gemini
-State: shipped
-One-line summary: Phase 2 Parent Studio complete (all 5 milestones committed & pushed; flutter analyze clean; 26/26 tests passing).
+Updated: 2026-12-06 01:08 by Gemini
+State: active
+One-line summary: Phase 3 Milestone 1 (Family Cloud Sync Engine) committed & pushed; starting Milestone 2 (Contributor Mode & Bucket 2 Auto-Offload).
 
 ## Done this session
-• Milestone 1: `.ytscard` ZIP bundle format + Zip Slip guard, Bucket 2 `ParentStudioRepository`, and Parent Device Mode toggle/launch
-• Milestone 2: Parent Studio Hub tab (storage meter, card grid, export/delete/edit recipients), Fast 2-Tap Upload, multi-kid recipient checkboxes
-• Milestone 3: Photo Studio (9:16 crop/rotate, draggable stickers, glowing tap-zone voice/SFX hotspots, Peekaboo rub-to-reveal)
-• Milestone 4: Video Studio (trim handles, mute original audio, 4 music mood loops, timestamped SFX drops)
-• Milestone 5: Seamless Kid Feed playback, strict multi-kid recipient filtering, HTTP Range video serving, and in-Studio card preview
+• Phase 3 Milestone 1: Pluggable FamilyCloudProvider (WebDAV HTTPS + InMemory), FamilyCloudSyncService (equal publishing, incremental ETag, Zip Slip guard, offline retry), Family Invite Link encoder/decoder, and FamilyCloudScreen (32/32 tests green)
 
 ## Next step
-• On-device smoke test of Photo Studio, Video Studio, and Kid Feed playback on iOS/Android; then begin Phase 3 (Family Cloud Sync & StoreKit/Play Billing)
+• Build Phase 3 Milestone 2: Contributor Mode (onboarding + Parent Gate join flow, streamlined Contributor Studio) and Bucket 2 Auto-Offload
 
 ## Waiting on Jen
-• On-device iOS/Android test of camera/photo picker, Peekaboo gesture, and trimmed video playback
+• nothing
 
 ## Blockers
 • none
 
 ## Log
+• 2026-12-06 Gemini: Phase 3 Milestone 1 committed & pushed (Family Cloud Sync Engine, WebDAV + InMemory, Invite Links; 32/32 tests)
 • 2026-12-05 Gemini: Shipped Phase 2 Parent Studio (Milestones 1–5), flutter analyze clean, 26/26 tests green, pushed to origin/main
 • 2026-12-05 Gemini: Phase 2 Milestone 4 committed & pushed (Video Studio trim, mute, music, SFX drops; 24/24 tests)
 • 2026-12-05 Gemini: Phase 2 Milestone 3 committed & pushed (Photo Studio crop/rotate, stickers, hotspots, Peekaboo; 23/23 tests)
@@ -29,4 +26,3 @@ One-line summary: Phase 2 Parent Studio complete (all 5 milestones committed & p
 • 2026-12-05 Gemini: Completed Milestone 4 onboarding, Goodnight timer, and Parent Gate
 • 2026-12-05 Gemini: Completed Milestone 3 profiles, Presentation Engine, and two-bucket offline bank
 • 2026-12-05 Gemini: Completed Milestone 2 loopback server, pre-warmed WebView pool, and 4 sample cards
-• 2026-12-05 Gemini: Completed Milestone 1 scaffold, orientation rules, safe-area shell, and wake lock
