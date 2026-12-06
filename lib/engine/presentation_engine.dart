@@ -52,7 +52,7 @@ class PresentationEngine {
     for (final card in catalog) {
       if (!card.isEligibleForFeed) continue;
       if (childAge < card.minAge || childAge > card.maxAge) continue;
-      if (topicFilter != null) {
+      if (topicFilter != null && topicFilter.isNotEmpty) {
         if (card.topic != topicFilter) continue;
       } else if (!profile.enabledTopics.contains(card.topic)) {
         continue;

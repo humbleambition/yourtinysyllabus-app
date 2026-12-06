@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+
+import '../../models/app_settings.dart';
+import '../../models/kid_profile.dart';
+
+/// Parent Zone Tab 3: Language sliders, Zhuyin toggle, topic switches,
+/// Start-on setting, Goodnight timer, Bucket 1 play-time selector, and
+/// Bucket 2 Parent Studio storage cap selector.
+class ContentControlsTab extends StatelessWidget {
+  const ContentControlsTab({
+    super.key,
+    required this.settings,
+    required this.profile,
+    required this.onSettingsChanged,
+    required this.onProfileChanged,
+  });
+
+  final AppSettings settings;
+  final KidProfile profile;
+  final void Function(AppSettings updated) onSettingsChanged;
+  final void Function(KidProfile updated) onProfileChanged;
+
+  static const Map<String, String> _topicLabels = {
+    'colors': 'Colors',
+    'animals': 'Animals',
+    'numbers': 'Numbers & Counting',
+    'motor_skills': 'Fine Motor & Drag Games',
+    'nature': 'Nature',
+    'music': 'Music & Rhythm',
+  };
+
+  void _updateWeight(String lang, double value) {
+    final next = Map<String, double>.from(profile.languageWeights);
+    next[lang] = value.roundToDouble();
+    onProfileChanged(profile.copyWith(languageWeights: next));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enWeight = profile.languageWeights['en'] ?? 0;
+    final zhWeight = profile.languageWeights['zh-TW'] ?? 0;
+    final esWeight = profile.languageWeights['es'] ?? 0;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Language Rotation',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'One language per card. Same card cools down for 18 cards across all languages.',
+          style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                _LangSliderRow(
+                  label: 'English (en)',
+                  value: enWeight,
+                  onChanged: (v) => _updateWeight('en', v),
+                ),
+                _LangSliderRow(
+                  label: '臺灣華語 (zh-TW)',
+                  value: zhWeight,
+                  onChanged: (v) => _updateWeight('zh-TW', v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Show Zhuyin (顯示注音符號)'),
+                  subtitle: const Text('Taiwan Mandarin Traditional characters only'),
+                  value: profile.showZhuyin,
+                  onChanged: (v) =>
+                      onProfileChanged(profile.copyWith(showZhuyin: v)),
+                ),
+                _LangSliderRow(
+                  label: 'Español (es)',
+                  value: esWeight,
+                  onChanged: (v) => _updateWeight('es', v),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Topics & Modules',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: _topicLabels.entries.map((entry) {
+              final enabled = profile.enabledTopics.contains(entry.key);
+              return SwitchListTile(
+                title: Text(entry.value),
+                value: enabled,
+                onChanged: (v) {
+                  final next = Set<String>.from(profile.enabledTopics);
+                  if (v) {
+                    next.add(entry.key);
+                  } else {
+                    next.remove(entry.key);
+                  }
+                  onProfileChanged(profile.copyWith(enabledTopics: next));
+                },
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Feed & Goodnight Timer',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Start-on screen',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<StartOnMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: StartOnMode.randomFeed,
+                      label: Text('Random Feed'),
+                    ),
+                    ButtonSegment(
+                      value: StartOnMode.topicPicker,
+                      label: Text('Topic Picker'),
+                    ),
+                  ],
+                  selected: {settings.startOnMode},
+                  onSelectionChanged: (s) => onSettingsChanged(
+                    settings.copyWith(startOnMode: s.first),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Gentle "Goodnight" Session Timer',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: GoodnightTimerMode.values.map((mode) {
+                    final label = switch (mode) {
+                      GoodnightTimerMode.off => 'Off',
+                      GoodnightTimerMode.minutes15 => '15 min',
+                      GoodnightTimerMode.minutes30 => '30 min',
+                      GoodnightTimerMode.cards10 => '10 cards',
+                    };
+                    return ChoiceChip(
+                      label: Text(label),
+                      selected: settings.goodnightTimerMode == mode,
+                      onSelected: (_) => onSettingsChanged(
+                        settings.copyWith(goodnightTimerMode: mode),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Offline Storage Buckets',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Bucket 1: Library Offline Bank (play-time rolling queue)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: OfflineBankDuration.values.map((d) {
+                    return ChoiceChip(
+                      label: Text('${d.minutes} min (~${d.budgetMb} MB)'),
+                      selected: settings.offlineBankDuration == d,
+                      onSelected: (_) => onSettingsChanged(
+                        settings.copyWith(offlineBankDuration: d),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Bucket 2: Parent Studio Storage Cap (isolated from Bucket 1)',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: const [100, 250, 500, 1000].map((mb) {
+                    return ChoiceChip(
+                      label: Text('$mb MB'),
+                      selected: settings.parentStudioCapMb == mb,
+                      onSelected: (_) => onSettingsChanged(
+                        settings.copyWith(parentStudioCapMb: mb),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LangSliderRow extends StatelessWidget {
+  const _LangSliderRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('${value.round()}%'),
+          ],
+        ),
+        Slider(
+          value: value.clamp(0, 100),
+          min: 0,
+          max: 100,
+          divisions: 20,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}

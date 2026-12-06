@@ -3,23 +3,39 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/goodnight_timer.dart';
 import 'core/orientation_manager.dart';
 import 'core/wake_lock_controller.dart';
+import 'engine/presentation_engine.dart';
+import 'models/app_settings.dart';
+import 'models/kid_profile.dart';
+import 'models/learning_card.dart';
 import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
 import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
+import 'services/suggestion_service.dart';
+import 'storage/app_state_store.dart';
+import 'ui/gate/goodnight_screen.dart';
+import 'ui/gate/parent_gate.dart';
+import 'ui/onboarding/onboarding_flow.dart';
+import 'ui/parent/parent_zone_screen.dart';
 import 'ui/shell/kid_viewport_shell.dart';
+import 'ui/shell/topic_picker_view.dart';
 
 class YourTinySyllabusApp extends StatefulWidget {
   const YourTinySyllabusApp({
     super.key,
     this.wakeLockController,
     this.cardServer,
+    this.stateStore,
+    this.suggestionService,
   });
 
   final SmartWakeLockController? wakeLockController;
   final LocalCardServer? cardServer;
+  final AppStateStore? stateStore;
+  final SuggestionService? suggestionService;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -27,22 +43,44 @@ class YourTinySyllabusApp extends StatefulWidget {
 
 class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   late final SmartWakeLockController _wakeLock;
   late final LocalCardServer _cardServer;
+  late final AppStateStore _stateStore;
+  late final SuggestionService _suggestionService;
   late final VoicePlayer _voicePlayer;
+  late final PresentationEngine _engine;
+  late final GoodnightTimerController _goodnightTimer;
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
-  bool _serverReady = false;
+  bool _ready = false;
+  bool _goodnightActive = false;
+  String? _selectedTopicFilter;
+
+  AppSettings _settings = const AppSettings();
+  List<FeedCardItem> _feedItems = const [];
   Size? _lastAppliedOrientationSize;
   CardFeedController? _feedController;
-  List<FeedCardItem> _feedItems = const [];
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
     _voicePlayer = VoicePlayer();
+    _engine = PresentationEngine(sameCardCooldown: 18);
+    _stateStore = widget.stateStore ?? AppStateStore();
+    _suggestionService = widget.suggestionService ?? SuggestionService();
+    _goodnightTimer = GoodnightTimerController(
+      onGoodnightTriggered: () {
+        if (!mounted) return;
+        unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+        unawaited(_wakeLock.pause());
+        setState(() => _goodnightActive = true);
+      },
+    );
 
     if (widget.wakeLockController != null) {
       _wakeLock = widget.wakeLockController!;
@@ -58,58 +96,140 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _ownsServer = true;
     }
 
-    unawaited(_bootServer());
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    await _cardServer.start();
+    final loaded = await _stateStore.load();
+    if (!mounted) return;
+
+    _settings = loaded;
+    _goodnightTimer.configure(loaded.goodnightTimerMode);
+    _rebuildFeedQueue();
+
+    setState(() => _ready = true);
+    if (_settings.onboardingCompleted) {
+      unawaited(_wakeLock.markCardActive());
+    }
+  }
+
+  void _rebuildFeedQueue() {
+    final profile = _settings.activeProfile;
+    if (profile == null || !_cardServer.isRunning) {
+      _feedItems = const [];
+      return;
+    }
+
+    final presented = _engine.buildQueue(
+      profile: profile,
+      catalog: LearningCard.bundledSamples,
+      count: 30,
+      topicFilter: _selectedTopicFilter,
+    );
+
+    _feedItems = presented.map((p) {
+      final folder = p.card.bundleFolder ?? p.card.id;
+      final queryParams = <String, String>{
+        'lang': p.languageCode,
+        if (p.languageCode == 'zh-TW')
+          'zhuyin': profile.showZhuyin ? '1' : '0',
+      };
+      return FeedCardItem(
+        cardId: p.card.id,
+        title: p.card.titleForLanguage(p.languageCode),
+        languageCode: p.languageCode,
+        topic: p.card.topic,
+        url: _cardServer.urlForBundledCard(folder, queryParams: queryParams),
+      );
+    }).toList();
+  }
+
+  void _updateSettings(AppSettings updated, {bool rebuildQueue = true}) {
+    final timerChanged =
+        updated.goodnightTimerMode != _settings.goodnightTimerMode;
+    setState(() {
+      _settings = updated;
+      if (timerChanged) {
+        _goodnightActive = false;
+        _goodnightTimer.configure(updated.goodnightTimerMode);
+      }
+      if (rebuildQueue) {
+        _rebuildFeedQueue();
+      }
+    });
+    unawaited(_stateStore.save(updated));
+  }
+
+  void _handleOnboardingComplete(KidProfile firstProfile) {
+    final updated = _settings
+        .addProfile(firstProfile, makeActive: true)
+        .copyWith(onboardingCompleted: true);
+    _updateSettings(updated);
     unawaited(_wakeLock.markCardActive());
   }
 
-  Future<void> _bootServer() async {
-    await _cardServer.start();
-    if (!mounted) return;
-    setState(() {
-      _serverReady = true;
-      _feedItems = _buildSampleFeed();
-    });
+  void _handleCardViewed(FeedCardItem item, int index) {
+    final profile = _settings.activeProfile;
+    if (profile == null) return;
+    final updatedProfile = profile.recordSeen(
+      SeenCardRecord(
+        cardId: item.cardId,
+        title: item.title,
+        languageCode: item.languageCode,
+        topic: item.topic,
+        seenAt: DateTime.now(),
+      ),
+    );
+    _updateSettings(
+      _settings.updateProfile(updatedProfile),
+      rebuildQueue: false,
+    );
+    _goodnightTimer.recordCardViewed();
   }
 
-  List<FeedCardItem> _buildSampleFeed() {
-    return [
-      FeedCardItem(
-        cardId: 'card_en_colors',
-        title: 'Find the Blue Circle',
-        languageCode: 'en',
-        topic: 'colors',
-        url: _cardServer.urlForBundledCard('card_en_colors'),
-      ),
-      FeedCardItem(
-        cardId: 'card_zhtw_animals',
-        title: '哪一隻是貓咪？',
-        languageCode: 'zh-TW',
-        topic: 'animals',
-        url: _cardServer.urlForBundledCard(
-          'card_zhtw_animals',
-          queryParams: const {'zhuyin': '1'},
+  Future<void> _openParentGateAndZone({bool resumeFromGoodnight = false}) async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null) return;
+
+    await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+    if (!navContext.mounted) return;
+
+    final passed = await ParentGateScreen.show(
+      navContext,
+      voicePlayer: _voicePlayer,
+    );
+    if (!passed || !mounted) return;
+
+    if (resumeFromGoodnight) {
+      setState(() => _goodnightActive = false);
+      _goodnightTimer.resetSession();
+      unawaited(_wakeLock.markCardActive());
+      return;
+    }
+
+    final parentContext = _navigatorKey.currentContext;
+    if (parentContext == null || !parentContext.mounted) return;
+
+    await Navigator.of(parentContext).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ParentZoneScreen(
+          initialSettings: _settings,
+          stateStore: _stateStore,
+          suggestionService: _suggestionService,
+          onSettingsChanged: (updated) => _updateSettings(updated),
         ),
       ),
-      FeedCardItem(
-        cardId: 'card_es_numbers',
-        title: '¿Cuántas manzanas hay?',
-        languageCode: 'es',
-        topic: 'numbers',
-        url: _cardServer.urlForBundledCard('card_es_numbers'),
-      ),
-      FeedCardItem(
-        cardId: 'card_drag_star',
-        title: 'Drag the Star to the Moon',
-        languageCode: 'en',
-        topic: 'motor_skills',
-        url: _cardServer.urlForBundledCard('card_drag_star'),
-      ),
-    ];
+    );
+    if (mounted) {
+      unawaited(_wakeLock.markCardActive());
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _goodnightTimer.dispose();
     unawaited(_voicePlayer.stop());
     if (_ownsWakeLock) {
       unawaited(_wakeLock.dispose());
@@ -128,7 +248,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       unawaited(_wakeLock.onAppBackgrounded());
       unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(_wakeLock.onAppResumed());
+      if (_settings.onboardingCompleted && !_goodnightActive) {
+        unawaited(_wakeLock.onAppResumed());
+      }
     }
   }
 
@@ -144,6 +266,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Your Tiny Syllabus',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -156,21 +279,73 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       home: Builder(
         builder: (context) {
           _syncOrientation(context);
+
+          if (!_ready) {
+            return const Scaffold(
+              backgroundColor: Color(0xFF0B0D12),
+              body: Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            );
+          }
+
+          if (!_settings.onboardingCompleted ||
+              _settings.activeProfile == null) {
+            return OnboardingFlow(onComplete: _handleOnboardingComplete);
+          }
+
+          final activeProfile = _settings.activeProfile!;
+          final showTopicPicker =
+              _settings.startOnMode == StartOnMode.topicPicker &&
+                  _selectedTopicFilter == null;
+
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle.light,
             child: Scaffold(
               backgroundColor: const Color(0xFF0B0D12),
               body: KidViewportShell(
-                onUserInteraction: () => unawaited(_wakeLock.registerInteraction()),
-                child: _serverReady
-                    ? CardFeedView(
+                onUserInteraction: () =>
+                    unawaited(_wakeLock.registerInteraction()),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (_goodnightActive)
+                      GoodnightScreen(
+                        childName: activeProfile.name,
+                        onGrownUpContinue: () =>
+                            unawaited(_openParentGateAndZone(
+                          resumeFromGoodnight: true,
+                        )),
+                      )
+                    else if (showTopicPicker)
+                      TopicPickerView(
+                        enabledTopics: activeProfile.enabledTopics,
+                        onTopicSelected: (topic) {
+                          setState(() {
+                            _selectedTopicFilter = topic;
+                            _rebuildFeedQueue();
+                          });
+                        },
+                        onPlayAll: () {
+                          setState(() {
+                            _selectedTopicFilter = '';
+                            _rebuildFeedQueue();
+                          });
+                        },
+                      )
+                    else
+                      CardFeedView(
                         items: _feedItems,
                         voicePlayer: _voicePlayer,
+                        onCardViewed: _handleCardViewed,
                         onControllerReady: (c) => _feedController = c,
-                      )
-                    : const Center(
-                        child: CircularProgressIndicator(color: Colors.white),
                       ),
+                    // Invisible 3-second hold corner (zero clickable buttons in Kid Feed)
+                    ParentGateHoldCorner(
+                      onHoldComplete: () => unawaited(_openParentGateAndZone()),
+                    ),
+                  ],
+                ),
               ),
             ),
           );

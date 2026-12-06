@@ -43,3 +43,14 @@
   - Built `GoodnightTimerController` (`Off / 15 min / 30 min / 10 cards`) and calm, sleepy `GoodnightScreen` ("Tap a grown-up to continue").
   - Built strict `ParentGateHoldCorner` (invisible 3-second top-right long-press; zero clickable buttons in Kid Feed), `ParentGateChallenge` (randomized two-digit addition/multiplication), and `ParentGateScreen` (spoken *"Ask a grown-up!"* cue + big obvious Back arrow).
   - Added unit tests for Parent Gate math validation and Goodnight session timer.
+
+## Milestone 5 — Parent Zone UI & "Suggest a Topic or Game"
+- **Date**: 2026-12-05
+- **Completed**:
+  - Built full locked `ParentZoneScreen` (only reachable behind the 3-second hold + math Parent Gate) with 4 tabs:
+    1. `ProfilesTab`: Kid Profile Switcher & Manager (add/edit/remove profiles + birthdays with automatic age/band).
+    2. `RecentlySeenTab`: Last 30 seen cards with one-tap **Hide** or **Hide in this language**, plus Hidden Cards list with **Undo**.
+    3. `ContentControlsTab`: Language rotation sliders (`en`, `zh-TW`, `es`), Zhuyin toggle, topic/module switches, Start-on setting (`Random Feed` vs. `Topic Picker`), Goodnight timer selector, Bucket 1 offline bank play-time selector (`15 / 30 / 60 / 120 min`), and Bucket 2 Parent Studio cap selector (`100 / 250 / 500 / 1000 MB`).
+    4. `SuggestAndAboutTab`: Anonymous **"Suggest a Topic or Game"** form (`idea` + optional age band `2–3` / `4–5` / `6–8` ONLY, via `SuggestionService` with configurable webhook + offline queue fallback) plus Restore Purchases placeholder (Phase 3), Export/Import local JSON backup, Privacy Policy, Support email, and CC BY / CC BY-SA Credits.
+  - Wired full end-to-end app lifecycle in `lib/app.dart` (onboarding -> Kid Feed / Topic Picker -> Goodnight screen -> Parent Gate -> Parent Zone) and added `TopicPickerView`.
+  - Added unit tests for anonymous suggestion payloads and local backup export/import.
