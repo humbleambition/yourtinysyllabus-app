@@ -1,13 +1,14 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-06 01:08 by Gemini
+Updated: 2026-12-06 01:35 by Gemini
 State: active
-One-line summary: Phase 3 Milestone 1 (Family Cloud Sync Engine) committed & pushed; starting Milestone 2 (Contributor Mode & Bucket 2 Auto-Offload).
+One-line summary: Phase 3 Milestone 2 (Contributor Mode & Bucket 2 Auto-Offload) committed & pushed; starting Milestone 3 (2-Tier RevenueCat Paywall & Offline Grace Period).
 
 ## Done this session
-• Phase 3 Milestone 1: Pluggable FamilyCloudProvider (WebDAV HTTPS + InMemory), FamilyCloudSyncService (equal publishing, incremental ETag, Zip Slip guard, offline retry), Family Invite Link encoder/decoder, and FamilyCloudScreen (32/32 tests green)
+• Phase 3 Milestone 1: Family Cloud Sync Engine (WebDAV HTTPS + InMemory providers, equal publishing, incremental ETag, Zip Slip guard, Family Invite Links, FamilyCloudScreen)
+• Phase 3 Milestone 2: Free Contributor Mode (onboarding + Parent Gate join flow, ContributorStudioScreen) and safe Bucket 2 Auto-Offload (35/35 tests green)
 
 ## Next step
-• Build Phase 3 Milestone 2: Contributor Mode (onboarding + Parent Gate join flow, streamlined Contributor Studio) and Bucket 2 Auto-Offload
+• Build Phase 3 Milestone 3: 2-Tier RevenueCat Paywall (Core vs. Family Pro), 7-day offline grace period, and Restore Purchases behind Parent Gate
 
 ## Waiting on Jen
 • nothing
@@ -16,6 +17,7 @@ One-line summary: Phase 3 Milestone 1 (Family Cloud Sync Engine) committed & pus
 • none
 
 ## Log
+• 2026-12-06 Gemini: Phase 3 Milestone 2 committed & pushed (Contributor Mode & Bucket 2 Auto-Offload; 35/35 tests)
 • 2026-12-06 Gemini: Phase 3 Milestone 1 committed & pushed (Family Cloud Sync Engine, WebDAV + InMemory, Invite Links; 32/32 tests)
 • 2026-12-05 Gemini: Shipped Phase 2 Parent Studio (Milestones 1–5), flutter analyze clean, 26/26 tests green, pushed to origin/main
 • 2026-12-05 Gemini: Phase 2 Milestone 4 committed & pushed (Video Studio trim, mute, music, SFX drops; 24/24 tests)
@@ -25,4 +27,3 @@ One-line summary: Phase 3 Milestone 1 (Family Cloud Sync Engine) committed & pus
 • 2026-12-05 Gemini: Shipped Phase 1 Core Shell (Milestones 1–5), flutter analyze clean, 17/17 tests green, pushed to origin/main
 • 2026-12-05 Gemini: Completed Milestone 4 onboarding, Goodnight timer, and Parent Gate
 • 2026-12-05 Gemini: Completed Milestone 3 profiles, Presentation Engine, and two-bucket offline bank
-• 2026-12-05 Gemini: Completed Milestone 2 loopback server, pre-warmed WebView pool, and 4 sample cards

@@ -127,3 +127,11 @@
   - Built locked Parent Gate `FamilyCloudScreen` for configuring WebDAV, testing connection, triggering sync, and generating/copying/sharing Family Invite Links.
   - Extended `AppSettings` (`schemaVersion: 2`) with `familyCloudConfig`, `contributorMode`, `autoOffloadBucket2`, and `contributorKidRoster`.
   - Added unit tests `test/family_cloud_sync_test.dart` (32/32 tests passing, `flutter analyze` clean).
+
+## Phase 3 / Milestone 2 — Contributor Mode & Bucket 2 Auto-Offload
+- **Date**: 2026-12-06
+- **Completed**:
+  - Added Bucket 2 LRU tracking (`markParentStudioCardViewed`) and safe cloud-verified eviction (`offloadOldestParentStudioCards`) in `OfflineStorageManager` + `autoOffloadBucket2IfNeeded` in `FamilyCloudSyncService` (only offloads oldest-viewed cards confirmed in Family Cloud, never touches Bucket 1 or unsynced local-only cards, and avoids re-downloading offloaded cards on subsequent incremental syncs).
+  - Built free **Contributor Mode** for remote parents/grandparents: `JoinContributorScreen` (paste Family Invite Link, preview family name & kid roster, refresh remote `family_roster.json` when online) and `ContributorStudioScreen` (reusing Phase 2's Fast 2-Tap Upload, Photo Studio, Video Studio, and Kid Recipient Checkboxes, pushing `.ytscard` bundles straight to the shared Family Cloud folder).
+  - Wired **"Join as Family Contributor (Free)"** into `OnboardingFlow` (Step 1) and behind the Parent Gate (`FamilyCloudScreen`), wired Family Cloud Sync bar into `ParentStudioTab`, and wired auto-sync + Contributor Mode routing into `YourTinySyllabusApp`.
+  - Added unit & widget tests `test/contributor_and_offload_test.dart` (35/35 tests passing, `flutter analyze` clean).

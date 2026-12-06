@@ -10,9 +10,11 @@ class OnboardingFlow extends StatefulWidget {
   const OnboardingFlow({
     super.key,
     required this.onComplete,
+    this.onJoinContributor,
   });
 
   final void Function(KidProfile profile) onComplete;
+  final VoidCallback? onJoinContributor;
 
   @override
   State<OnboardingFlow> createState() => _OnboardingFlowState();
@@ -234,6 +236,23 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             trailing: const Icon(Icons.edit_calendar_rounded),
             onTap: _pickBirthday,
           ),
+          if (widget.onJoinContributor != null) ...[
+            const SizedBox(height: 18),
+            OutlinedButton.icon(
+              key: const ValueKey('onboarding-join-contributor-btn'),
+              onPressed: widget.onJoinContributor,
+              icon: const Icon(Icons.group_add_rounded),
+              label: const Text(
+                'Invited by family? Join as Family Contributor (Free)',
+              ),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 16,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

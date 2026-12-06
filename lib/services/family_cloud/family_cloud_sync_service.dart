@@ -140,6 +140,43 @@ class FamilyCloudSyncService {
     return manifest;
   }
 
+  /// Safely offloads oldest-viewed local Bucket 2 cards that are verified as
+  /// synced in Family Cloud when Bucket 2 approaches its cap or needs room for
+  /// [neededBytes]. Never touches Bucket 1 or unsynced local-only cards.
+  Future<List<String>> autoOffloadBucket2IfNeeded({
+    int neededBytes = 0,
+    double highWaterMark = 0.90,
+    Set<String> protectedCardIds = const {},
+  }) async {
+    await initialize();
+    final cap = repository.capBytes;
+    if (cap <= 0) return const [];
+
+    final targetHeadroomFromRatio = ((1.0 - highWaterMark) * cap).round();
+    final targetFree = neededBytes > targetHeadroomFromRatio
+        ? neededBytes
+        : (repository.usageFraction >= highWaterMark
+            ? targetHeadroomFromRatio
+            : 0);
+    if (targetFree <= 0) return const [];
+
+    final offloaded = await repository.storage.offloadOldestParentStudioCards(
+      targetFreeBytes: targetFree,
+      isBackedUpInCloud: isCardSyncedToCloud,
+      protectedCardIds: protectedCardIds,
+    );
+    for (final id in offloaded) {
+      final existing = _syncedCards[id];
+      if (existing != null) {
+        _syncedCards[id] = existing.copyWith(offloadedLocally: true);
+      }
+    }
+    if (offloaded.isNotEmpty) {
+      await _saveState();
+    }
+    return offloaded;
+  }
+
   /// Runs a full bidirectional incremental sync pass:
   /// 1. Checks Wi-Fi requirement (unless [forceCellular] is true).
   /// 2. Uploads pending local Bucket 2 cards (equal publishing rights).
@@ -150,6 +187,7 @@ class FamilyCloudSyncService {
     List<String>? deviceProfileIds,
     bool forceCellular = false,
     bool uploadLocalCards = true,
+    bool autoOffloadEnabled = true,
     Future<List<String>> Function(int neededBytes)? beforeDownloadEvict,
     DateTime? now,
   }) async {
@@ -255,13 +293,20 @@ class FamilyCloudSyncService {
         }
 
         // Optional Bucket 2 Auto-Offload hook before saving when near cap.
-        if (beforeDownloadEvict != null &&
-            repository.wouldExceedCap(
-              unpacked.totalBytes,
-              replacingCardId: unpacked.manifest.id,
-            )) {
-          final freed = await beforeDownloadEvict(unpacked.totalBytes);
-          offloadedIds.addAll(freed);
+        if (repository.wouldExceedCap(
+          unpacked.totalBytes,
+          replacingCardId: unpacked.manifest.id,
+        )) {
+          if (beforeDownloadEvict != null) {
+            final freed = await beforeDownloadEvict(unpacked.totalBytes);
+            offloadedIds.addAll(freed);
+          } else if (autoOffloadEnabled) {
+            final freed = await autoOffloadBucket2IfNeeded(
+              neededBytes: unpacked.totalBytes,
+              protectedCardIds: {unpacked.manifest.id},
+            );
+            offloadedIds.addAll(freed);
+          }
         }
 
         await repository.importYtsCardBytes(zipBytes, now: timestamp);

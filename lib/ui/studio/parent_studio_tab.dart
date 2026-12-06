@@ -25,6 +25,8 @@ class ParentStudioTab extends StatefulWidget {
     this.onCardsChanged,
     this.onPreviewCard,
     this.onOpenStudioEditor,
+    this.onOpenFamilyCloud,
+    this.onSyncFamilyCloud,
   });
 
   final AppSettings settings;
@@ -40,6 +42,8 @@ class ParentStudioTab extends StatefulWidget {
     PickedStudioMedia media,
     Map<String, List<int>> extraAudioFiles,
   )? onOpenStudioEditor;
+  final VoidCallback? onOpenFamilyCloud;
+  final Future<void> Function()? onSyncFamilyCloud;
 
   @override
   State<ParentStudioTab> createState() => _ParentStudioTabState();
@@ -359,14 +363,56 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  '100% on-device. Isolated from your Library Offline Bank (Bucket 1).',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                Text(
+                  widget.settings.familyCloudConfig.isConfigured &&
+                          widget.settings.autoOffloadBucket2
+                      ? 'Auto-Offload enabled: oldest cloud-backed cards offload automatically when near cap. Bucket 1 is isolated.'
+                      : '100% on-device. Isolated from your Library Offline Bank (Bucket 1).',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
               ],
             ),
           ),
         ),
+        if (widget.onOpenFamilyCloud != null) ...[
+          const SizedBox(height: 10),
+          Card(
+            color: const Color(0xFFEEF2FF),
+            child: ListTile(
+              key: const ValueKey('studio-family-cloud-tile'),
+              leading: Icon(
+                widget.settings.familyCloudConfig.isConfigured
+                    ? Icons.cloud_done_rounded
+                    : Icons.cloud_outlined,
+                color: const Color(0xFF4F46E5),
+              ),
+              title: Text(
+                widget.settings.familyCloudConfig.isConfigured
+                    ? 'Family Cloud: ${widget.settings.familyCloudConfig.familyName}'
+                    : 'Family Cloud Sync & Invite Grandparents',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                widget.settings.familyCloudConfig.isConfigured
+                    ? 'Connected · Equal publishing across iOS & Android'
+                    : 'Bring Your Own Cloud (WebDAV) · Free Contributor Mode',
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: widget.settings.familyCloudConfig.isConfigured &&
+                      widget.onSyncFamilyCloud != null
+                  ? IconButton(
+                      icon: const Icon(Icons.sync_rounded),
+                      tooltip: 'Sync Now',
+                      onPressed: () async {
+                        await widget.onSyncFamilyCloud!();
+                        await _reloadCards();
+                      },
+                    )
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: widget.onOpenFamilyCloud,
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
 
         // Big + Add Photo / Video button

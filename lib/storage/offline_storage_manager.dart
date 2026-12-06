@@ -255,6 +255,56 @@ class OfflineStorageManager {
     await _saveIndex(_bucket1IndexFile, _bucket1Index);
   }
 
+  /// Updates `lastViewedAt` for LRU Auto-Offload tracking in Bucket 2.
+  Future<void> markParentStudioCardViewed(String cardId, {DateTime? now}) async {
+    final existing = _bucket2Index[cardId];
+    if (existing == null) return;
+    _bucket2Index[cardId] = existing.copyWith(lastViewedAt: now ?? DateTime.now());
+    await _saveIndex(_bucket2IndexFile, _bucket2Index);
+  }
+
+  /// Safely offloads the oldest-viewed Bucket 2 cards that are verified as
+  /// backed up in Family Cloud (`isBackedUpInCloud(cardId) == true`) until at
+  /// least [targetFreeBytes] are available (or no backed-up candidates remain).
+  ///
+  /// Never touches Bucket 1 (`library_bank`) and never deletes unsynced
+  /// local-only Parent Studio cards.
+  Future<List<String>> offloadOldestParentStudioCards({
+    required int targetFreeBytes,
+    required bool Function(String cardId) isBackedUpInCloud,
+    Set<String> protectedCardIds = const {},
+  }) async {
+    final offloaded = <String>[];
+    if (targetFreeBytes <= 0) return offloaded;
+
+    while (parentStudioRemainingBytes < targetFreeBytes) {
+      final candidates = _bucket2Index.values
+          .where(
+            (r) =>
+                !protectedCardIds.contains(r.cardId) &&
+                isBackedUpInCloud(r.cardId),
+          )
+          .toList();
+      if (candidates.isEmpty) break;
+
+      // Oldest viewed first (LRU)
+      candidates.sort((a, b) => a.lastViewedAt.compareTo(b.lastViewedAt));
+      final victim = candidates.first;
+
+      final dir = parentStudioCardDir(victim.cardId);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      _bucket2Index.remove(victim.cardId);
+      offloaded.add(victim.cardId);
+    }
+
+    if (offloaded.isNotEmpty) {
+      await _saveIndex(_bucket2IndexFile, _bucket2Index);
+    }
+    return offloaded;
+  }
+
   /// Installs or updates a Parent Studio card inside Bucket 2 (completely
   /// isolated from Bucket 1). Enforces Bucket 2's separate storage cap.
   Future<void> saveParentStudioCard({

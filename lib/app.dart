@@ -18,6 +18,10 @@ import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
 import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
+import 'services/family_cloud/family_cloud_models.dart';
+import 'services/family_cloud/family_cloud_provider.dart';
+import 'services/family_cloud/family_cloud_sync_service.dart';
+import 'services/family_cloud/webdav_family_cloud_provider.dart';
 import 'services/suggestion_service.dart';
 import 'storage/app_state_store.dart';
 import 'storage/offline_storage_manager.dart';
@@ -28,6 +32,8 @@ import 'ui/onboarding/onboarding_flow.dart';
 import 'ui/parent/parent_zone_screen.dart';
 import 'ui/shell/kid_viewport_shell.dart';
 import 'ui/shell/topic_picker_view.dart';
+import 'ui/studio/contributor_studio_screen.dart';
+import 'ui/studio/join_contributor_screen.dart';
 
 class YourTinySyllabusApp extends StatefulWidget {
   const YourTinySyllabusApp({
@@ -37,6 +43,7 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.stateStore,
     this.suggestionService,
     this.offlineStorageManager,
+    this.familyCloudProviderFactory,
   });
 
   final SmartWakeLockController? wakeLockController;
@@ -44,6 +51,8 @@ class YourTinySyllabusApp extends StatefulWidget {
   final AppStateStore? stateStore;
   final SuggestionService? suggestionService;
   final OfflineStorageManager? offlineStorageManager;
+  final FamilyCloudProvider Function(FamilyCloudConfig config)?
+      familyCloudProviderFactory;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -62,6 +71,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   late final GoodnightTimerController _goodnightTimer;
   OfflineStorageManager? _storageManager;
   ParentStudioRepository? _studioRepository;
+  FamilyCloudSyncService? _familySyncService;
+  String _activeCloudEndpointKey = '';
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
@@ -144,13 +155,104 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (!mounted) return;
 
     _settings = loaded;
+    _rebuildFamilySyncService();
     _goodnightTimer.configure(loaded.goodnightTimerMode);
     _rebuildFeedQueue();
 
     setState(() => _ready = true);
-    if (_settings.onboardingCompleted && !_settings.parentDeviceMode) {
+    if (_settings.familyCloudConfig.isConfigured && !_settings.contributorMode) {
+      unawaited(_syncFamilyCloud());
+    }
+    if (_settings.onboardingCompleted &&
+        !_settings.parentDeviceMode &&
+        !_settings.contributorMode) {
       unawaited(_wakeLock.markCardActive());
     }
+  }
+
+  void _rebuildFamilySyncService() {
+    final repo = _studioRepository;
+    final storage = _storageManager;
+    final cfg = _settings.familyCloudConfig;
+    if (repo == null || storage == null || !cfg.isConfigured) {
+      _familySyncService = null;
+      _activeCloudEndpointKey = '';
+      return;
+    }
+
+    final key =
+        '${cfg.endpointUrl}|${cfg.username}|${cfg.password}|${cfg.bearerToken}|${cfg.wifiOnly}';
+    if (_familySyncService != null && _activeCloudEndpointKey == key) return;
+
+    try {
+      final provider = widget.familyCloudProviderFactory != null
+          ? widget.familyCloudProviderFactory!(cfg)
+          : WebDavFamilyCloudProvider(config: cfg);
+      _familySyncService = FamilyCloudSyncService(
+        provider: provider,
+        repository: repo,
+        stateDir: Directory(p.join(storage.rootDir.path, 'family_sync')),
+        wifiOnly: cfg.wifiOnly,
+      );
+      _activeCloudEndpointKey = key;
+    } catch (_) {
+      _familySyncService = null;
+      _activeCloudEndpointKey = '';
+    }
+  }
+
+  Future<FamilySyncResult?> _syncFamilyCloud() async {
+    _rebuildFamilySyncService();
+    final sync = _familySyncService;
+    if (sync == null) return null;
+
+    // Publish lightweight kid roster so remote contributors see up-to-date kids.
+    if (!_settings.contributorMode && _settings.profiles.isNotEmpty) {
+      try {
+        await sync.provider.uploadRoster(
+          _settings.profiles
+              .map(
+                (p) => FamilyKidRosterEntry(
+                  id: p.id,
+                  name: p.name,
+                  avatar: p.avatar,
+                ),
+              )
+              .toList(),
+        );
+      } catch (_) {}
+    }
+
+    final result = await sync.syncNow(
+      deviceProfileIds: _settings.contributorMode
+          ? null
+          : _settings.profiles.map((p) => p.id).toList(),
+      autoOffloadEnabled: _settings.autoOffloadBucket2,
+    );
+    await _reloadStudioCards();
+    return result;
+  }
+
+  Future<void> _openJoinContributor() async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null) return;
+    await Navigator.of(navContext).push<void>(
+      MaterialPageRoute(
+        builder: (ctx) => JoinContributorScreen(
+          providerFactory: widget.familyCloudProviderFactory,
+          onJoined: (invite) {
+            final updated = _settings.copyWith(
+              onboardingCompleted: true,
+              contributorMode: true,
+              familyCloudConfig: invite.toCloudConfig(),
+              contributorKidRoster: invite.kids,
+            );
+            _updateSettings(updated);
+            Navigator.of(ctx).popUntil((route) => route.isFirst);
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _reloadStudioCards() async {
@@ -266,6 +368,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         _rebuildFeedQueue();
       }
     });
+    _rebuildFamilySyncService();
     if (quotaChanged && _storageManager != null) {
       unawaited(
         _storageManager!.updateQuotas(
@@ -301,6 +404,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _settings.updateProfile(updatedProfile),
       rebuildQueue: false,
     );
+    if (item.topic == 'parent_studio') {
+      unawaited(_storageManager?.markParentStudioCardViewed(item.cardId));
+    }
     _goodnightTimer.recordCardViewed();
   }
 
@@ -340,8 +446,16 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           suggestionService: _suggestionService,
           studioRepository: _studioRepository,
           onSettingsChanged: (updated) => _updateSettings(updated),
-          onStudioCardsChanged: () => unawaited(_reloadStudioCards()),
+          onStudioCardsChanged: () {
+            unawaited(_reloadStudioCards());
+            if (_settings.familyCloudConfig.isConfigured) {
+              unawaited(_syncFamilyCloud());
+            }
+          },
           onPreviewStudioCard: _previewStudioCard,
+          onSyncFamilyCloud: _syncFamilyCloud,
+          familyCloudProviderFactory: widget.familyCloudProviderFactory,
+          onOpenContributorJoin: () => unawaited(_openJoinContributor()),
         ),
       ),
     );
@@ -413,9 +527,30 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             );
           }
 
+          if (_settings.contributorMode &&
+              _studioRepository != null &&
+              _familySyncService != null) {
+            return ContributorStudioScreen(
+              settings: _settings,
+              repository: _studioRepository!,
+              syncService: _familySyncService!,
+              onExitContributorMode: () {
+                _updateSettings(
+                  _settings.copyWith(
+                    contributorMode: false,
+                    onboardingCompleted: _settings.profiles.isNotEmpty,
+                  ),
+                );
+              },
+            );
+          }
+
           if (!_settings.onboardingCompleted ||
               _settings.activeProfile == null) {
-            return OnboardingFlow(onComplete: _handleOnboardingComplete);
+            return OnboardingFlow(
+              onComplete: _handleOnboardingComplete,
+              onJoinContributor: () => unawaited(_openJoinContributor()),
+            );
           }
 
           if (_settings.parentDeviceMode && !_previewingKidFeedInParentMode) {
@@ -425,8 +560,16 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               suggestionService: _suggestionService,
               studioRepository: _studioRepository,
               onSettingsChanged: (updated) => _updateSettings(updated),
-              onStudioCardsChanged: () => unawaited(_reloadStudioCards()),
+              onStudioCardsChanged: () {
+                unawaited(_reloadStudioCards());
+                if (_settings.familyCloudConfig.isConfigured) {
+                  unawaited(_syncFamilyCloud());
+                }
+              },
               onPreviewStudioCard: _previewStudioCard,
+              onSyncFamilyCloud: _syncFamilyCloud,
+              familyCloudProviderFactory: widget.familyCloudProviderFactory,
+              onOpenContributorJoin: () => unawaited(_openJoinContributor()),
               isParentDeviceHome: true,
               onPreviewKidFeed: () {
                 setState(() {

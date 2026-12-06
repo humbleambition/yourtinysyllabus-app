@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/parent_studio_card.dart';
+import '../../services/family_cloud/family_cloud_models.dart';
+import '../../services/family_cloud/family_cloud_provider.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
 import '../../studio/studio_media_services.dart';
 import '../studio/parent_studio_tab.dart';
 import 'content_controls_tab.dart';
+import 'family_cloud_screen.dart';
 import 'profiles_tab.dart';
 import 'recently_seen_tab.dart';
 import 'suggest_and_about_tab.dart';
@@ -30,6 +33,11 @@ class ParentZoneScreen extends StatefulWidget {
     this.onOpenStudioEditor,
     this.isParentDeviceHome = false,
     this.onPreviewKidFeed,
+    this.onSyncFamilyCloud,
+    this.familyCloudProviderFactory,
+    this.onOpenContributorJoin,
+    this.isFamilyPro = true,
+    this.onOpenPaywall,
   });
 
   final AppSettings initialSettings;
@@ -50,6 +58,12 @@ class ParentZoneScreen extends StatefulWidget {
   )? onOpenStudioEditor;
   final bool isParentDeviceHome;
   final VoidCallback? onPreviewKidFeed;
+  final Future<FamilySyncResult?> Function()? onSyncFamilyCloud;
+  final FamilyCloudProvider Function(FamilyCloudConfig config)?
+      familyCloudProviderFactory;
+  final VoidCallback? onOpenContributorJoin;
+  final bool isFamilyPro;
+  final VoidCallback? onOpenPaywall;
 
   @override
   State<ParentZoneScreen> createState() => _ParentZoneScreenState();
@@ -69,6 +83,22 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   void _applySettings(AppSettings updated) {
     setState(() => _settings = updated);
     widget.onSettingsChanged(updated);
+  }
+
+  void _openFamilyCloud() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => FamilyCloudScreen(
+          settings: _settings,
+          onSettingsChanged: _applySettings,
+          onSyncNow: widget.onSyncFamilyCloud,
+          providerFactory: widget.familyCloudProviderFactory,
+          onOpenContributorJoin: widget.onOpenContributorJoin,
+          isFamilyPro: widget.isFamilyPro,
+          onOpenPaywall: widget.onOpenPaywall,
+        ),
+      ),
+    );
   }
 
   @override
@@ -112,6 +142,12 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
                 onCardsChanged: widget.onStudioCardsChanged,
                 onPreviewCard: widget.onPreviewStudioCard,
                 onOpenStudioEditor: widget.onOpenStudioEditor,
+                onOpenFamilyCloud: _openFamilyCloud,
+                onSyncFamilyCloud: widget.onSyncFamilyCloud == null
+                    ? null
+                    : () async {
+                        await widget.onSyncFamilyCloud!();
+                      },
               )
             : const Center(child: Text('Parent Studio storage initializing…')),
         1 => ProfilesTab(
