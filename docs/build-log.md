@@ -26,3 +26,12 @@
   - Built 3-slot pre-warmed `WebViewCardPool` (`allowsInlineMediaPlayback`, no user gesture required for media, `YtsBridge` JS channel) and `CardFeedView` vertical `PageView` with `lock_swipe`/`unlock_swipe` gesture arbitration.
   - Bundled 4 interactive HTML5 test cards in `assets/sample_cards/` (`en`, `zh-TW` Traditional Chinese + Zhuyin, `es`, and interactive Canvas drag with `lock_swipe`).
   - Added unit tests for `CardBridgeMessage` and `LocalCardServer`.
+
+## Milestone 3 — Profiles, Birthdays, Presentation Engine & Two-Bucket Offline Bank
+- **Date**: 2026-12-05
+- **Completed**:
+  - Added `path_provider`, `archive`, and `http`.
+  - Created `KidProfile` (birthday-driven auto age/level/band, multi-profile support, language weights, `zh-TW` Zhuyin toggle, hidden cards & per-language hides, 30-item recently seen history), `LearningCard`, and `AppSettings` models.
+  - Built `PresentationEngine`: serves only `reviewed` library cards (plus `parentStudio`), matches computed age and active topics, groups ordered `series` clusters consecutively, picks one language per card via weighted sliders, and enforces an 18-card (15–20 range) same-card cooldown across all languages.
+  - Built `OfflineStorageManager` with isolated Bucket 1 (`library_bank`, atomic temp-folder unzip swap, Zip Slip guard, `min_app_version` manifest check, LRU eviction) and Bucket 2 (`parent_studio`, separate cap), plus JSON-backed `AppStateStore` with backup export/import.
+  - Added unit tests covering birthday-to-age, 18-card same-card cooldown, series ordering, and two-bucket storage isolation.

@@ -1,15 +1,15 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-05 22:16 by Gemini
+Updated: 2026-12-05 22:21 by Gemini
 State: active
-One-line summary: Milestone 2 loopback server, pre-warmed WebView card pool, JS bridge, and 4 sample cards complete.
+One-line summary: Milestone 3 profiles, birthdays, Presentation Engine, and two-bucket offline storage complete.
 
 ## Done this session
-• Built Milestone 1 scaffold, orientation rules, safe-area shell, and smart wake lock
-• Built LocalCardServer (127.0.0.1), 3-slot WebViewCardPool, YtsBridge, and AVAudioSession config
-• Bundled 4 interactive HTML5 sample cards (en, zh-TW with Zhuyin, es, drag lock_swipe)
+• Built Milestone 1 shell & Milestone 2 loopback server + 3-slot WebView pool + 4 sample cards
+• Created KidProfile (auto age from birthday), PresentationEngine (series + 18-card cooldown)
+• Built isolated two-bucket OfflineStorageManager (atomic unzip, min_app_version, LRU) and AppStateStore
 
 ## Next step
-• Build Milestone 3: kid profiles with birthdays, Presentation Engine, and two-bucket offline storage
+• Build Milestone 4: 60-second onboarding, Gentle Goodnight timer, and strict Parent Gate
 
 ## Waiting on Jen
 • nothing
@@ -18,5 +18,6 @@ One-line summary: Milestone 2 loopback server, pre-warmed WebView card pool, JS 
 • none
 
 ## Log
+• 2026-12-05 Gemini: Completed Milestone 3 profiles, Presentation Engine, and two-bucket offline bank
 • 2026-12-05 Gemini: Completed Milestone 2 loopback server, pre-warmed WebView pool, and 4 sample cards
 • 2026-12-05 Gemini: Completed Milestone 1 scaffold, orientation rules, safe-area shell, and wake lock

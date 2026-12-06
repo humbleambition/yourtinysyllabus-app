@@ -1,0 +1,397 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/app_settings.dart';
+
+class IncompatibleAppVersionException implements Exception {
+  IncompatibleAppVersionException(this.requiredVersion, this.currentVersion);
+  final String requiredVersion;
+  final String currentVersion;
+
+  @override
+  String toString() =>
+      'Card requires app version $requiredVersion (current: $currentVersion)';
+}
+
+class StorageCapExceededException implements Exception {
+  StorageCapExceededException(this.bucketName, this.requestedBytes, this.capBytes);
+  final String bucketName;
+  final int requestedBytes;
+  final int capBytes;
+
+  @override
+  String toString() =>
+      'Storage cap exceeded in $bucketName ($requestedBytes > $capBytes bytes)';
+}
+
+class StoredCardRecord {
+  const StoredCardRecord({
+    required this.cardId,
+    required this.sizeBytes,
+    required this.installedAt,
+    required this.lastViewedAt,
+    this.minAppVersion = '1.0.0',
+  });
+
+  final String cardId;
+  final int sizeBytes;
+  final DateTime installedAt;
+  final DateTime lastViewedAt;
+  final String minAppVersion;
+
+  StoredCardRecord copyWith({DateTime? lastViewedAt, int? sizeBytes}) {
+    return StoredCardRecord(
+      cardId: cardId,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      installedAt: installedAt,
+      lastViewedAt: lastViewedAt ?? this.lastViewedAt,
+      minAppVersion: minAppVersion,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'cardId': cardId,
+        'sizeBytes': sizeBytes,
+        'installedAt': installedAt.toIso8601String(),
+        'lastViewedAt': lastViewedAt.toIso8601String(),
+        'minAppVersion': minAppVersion,
+      };
+
+  factory StoredCardRecord.fromJson(Map<String, dynamic> json) {
+    return StoredCardRecord(
+      cardId: (json['cardId'] ?? '').toString(),
+      sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+      installedAt:
+          DateTime.tryParse((json['installedAt'] ?? '').toString()) ?? DateTime.now(),
+      lastViewedAt:
+          DateTime.tryParse((json['lastViewedAt'] ?? '').toString()) ?? DateTime.now(),
+      minAppVersion: (json['minAppVersion'] ?? '1.0.0').toString(),
+    );
+  }
+}
+
+/// Manages two completely isolated offline storage buckets:
+/// - **Bucket 1 (`library_bank`)**: Rolling offline library queue sized by
+///   play-time setting (`15 / 30 / 60 / 120 min`), atomic temp-folder unzip swap,
+///   `min_app_version` manifest check, and LRU eviction (oldest viewed first).
+/// - **Bucket 2 (`parent_studio`)**: Separate parent-configurable storage cap
+///   so personal Parent Studio cards never crowd out Bucket 1.
+class OfflineStorageManager {
+  OfflineStorageManager({
+    required this.rootDir,
+    this.currentAppVersion = '1.0.0',
+    this.bankDuration = OfflineBankDuration.min30,
+    this.libraryBudgetBytesOverride,
+    this.libraryMaxCardsOverride,
+    this.parentStudioCapBytes = 250 * 1024 * 1024,
+  });
+
+  final Directory rootDir;
+  final String currentAppVersion;
+
+  OfflineBankDuration bankDuration;
+  final int? libraryBudgetBytesOverride;
+  final int? libraryMaxCardsOverride;
+  int parentStudioCapBytes;
+
+  final Map<String, StoredCardRecord> _bucket1Index = {};
+  final Map<String, StoredCardRecord> _bucket2Index = {};
+
+  Directory get libraryBucketDir => Directory(p.join(rootDir.path, 'library_bank'));
+  Directory get parentStudioBucketDir =>
+      Directory(p.join(rootDir.path, 'parent_studio'));
+  Directory get _stagingRootDir => Directory(p.join(rootDir.path, '.staging'));
+
+  File get _bucket1IndexFile => File(p.join(rootDir.path, 'bucket1_index.json'));
+  File get _bucket2IndexFile => File(p.join(rootDir.path, 'bucket2_index.json'));
+
+  int get libraryBudgetBytes =>
+      libraryBudgetBytesOverride ?? bankDuration.budgetBytes;
+  int get libraryMaxCards =>
+      libraryMaxCardsOverride ?? bankDuration.targetCards;
+
+  int get libraryUsedBytes =>
+      _bucket1Index.values.fold(0, (sum, r) => sum + r.sizeBytes);
+  int get parentStudioUsedBytes =>
+      _bucket2Index.values.fold(0, (sum, r) => sum + r.sizeBytes);
+
+  List<StoredCardRecord> get libraryRecords =>
+      List.unmodifiable(_bucket1Index.values);
+  List<StoredCardRecord> get parentStudioRecords =>
+      List.unmodifiable(_bucket2Index.values);
+
+  Future<void> initialize() async {
+    await libraryBucketDir.create(recursive: true);
+    await parentStudioBucketDir.create(recursive: true);
+    await _stagingRootDir.create(recursive: true);
+    await _loadIndex(_bucket1IndexFile, _bucket1Index);
+    await _loadIndex(_bucket2IndexFile, _bucket2Index);
+  }
+
+  Future<void> updateQuotas({
+    OfflineBankDuration? bankDuration,
+    int? parentStudioCapBytes,
+  }) async {
+    if (bankDuration != null) {
+      this.bankDuration = bankDuration;
+      await _evictBucket1LruIfNeeded();
+    }
+    if (parentStudioCapBytes != null) {
+      this.parentStudioCapBytes = parentStudioCapBytes;
+    }
+  }
+
+  /// Semantic version comparison: returns true if [current] >= [minRequired].
+  static bool isAppVersionCompatible(String current, String minRequired) {
+    List<int> parse(String v) {
+      final clean = v.split('+').first.split('-').first;
+      final parts = clean.split('.');
+      return [
+        for (var i = 0; i < 3; i++)
+          i < parts.length ? (int.tryParse(parts[i]) ?? 0) : 0,
+      ];
+    }
+
+    final c = parse(current);
+    final r = parse(minRequired);
+    for (var i = 0; i < 3; i++) {
+      if (c[i] != r[i]) return c[i] > r[i];
+    }
+    return true;
+  }
+
+  /// Atomically unzips and installs a library card bundle into Bucket 1.
+  /// Checks `min_app_version`, extracts into a temp staging folder, validates
+  /// `index.html`, swaps atomically, and runs Bucket 1 LRU eviction.
+  Future<List<String>> installLibraryBundleZip({
+    required String cardId,
+    required List<int> zipBytes,
+    String minAppVersion = '1.0.0',
+    DateTime? now,
+  }) async {
+    if (!isAppVersionCompatible(currentAppVersion, minAppVersion)) {
+      throw IncompatibleAppVersionException(minAppVersion, currentAppVersion);
+    }
+
+    final timestamp = now ?? DateTime.now();
+    final stagingDir = Directory(
+      p.join(_stagingRootDir.path, 'lib_${cardId}_${timestamp.microsecondsSinceEpoch}'),
+    );
+    await stagingDir.create(recursive: true);
+
+    try {
+      final archive = ZipDecoder().decodeBytes(zipBytes);
+      var totalSize = 0;
+      var hasIndexHtml = false;
+      String? manifestMinVersion;
+
+      final stagingNorm = p.normalize(stagingDir.path);
+      for (final file in archive) {
+        if (!file.isFile) continue;
+        final destPath = p.normalize(p.join(stagingNorm, file.name));
+        if (!p.isWithin(stagingNorm, destPath)) {
+          throw const FormatException('Zip Slip path traversal blocked');
+        }
+        final outFile = File(destPath);
+        await outFile.parent.create(recursive: true);
+        final data = file.content as List<int>;
+        await outFile.writeAsBytes(data, flush: true);
+        totalSize += data.length;
+
+        final base = p.basename(destPath).toLowerCase();
+        if (base == 'index.html') hasIndexHtml = true;
+        if (base == 'manifest.json') {
+          try {
+            final decoded = jsonDecode(utf8.decode(data));
+            if (decoded is Map && decoded['min_app_version'] != null) {
+              manifestMinVersion = decoded['min_app_version'].toString();
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (manifestMinVersion != null &&
+          !isAppVersionCompatible(currentAppVersion, manifestMinVersion)) {
+        throw IncompatibleAppVersionException(manifestMinVersion, currentAppVersion);
+      }
+      if (!hasIndexHtml) {
+        throw const FormatException('Card bundle missing index.html');
+      }
+
+      final targetDir = Directory(p.join(libraryBucketDir.path, cardId));
+      await _atomicSwap(stagingDir, targetDir);
+
+      _bucket1Index[cardId] = StoredCardRecord(
+        cardId: cardId,
+        sizeBytes: totalSize,
+        installedAt: timestamp,
+        lastViewedAt: timestamp,
+        minAppVersion: manifestMinVersion ?? minAppVersion,
+      );
+      await _saveIndex(_bucket1IndexFile, _bucket1Index);
+      return await _evictBucket1LruIfNeeded(protectedCardId: cardId);
+    } finally {
+      if (await stagingDir.exists()) {
+        await stagingDir.delete(recursive: true);
+      }
+    }
+  }
+
+  /// Updates `lastViewedAt` for LRU tracking in Bucket 1.
+  Future<void> markLibraryCardViewed(String cardId, {DateTime? now}) async {
+    final existing = _bucket1Index[cardId];
+    if (existing == null) return;
+    _bucket1Index[cardId] = existing.copyWith(lastViewedAt: now ?? DateTime.now());
+    await _saveIndex(_bucket1IndexFile, _bucket1Index);
+  }
+
+  /// Installs or updates a Parent Studio card inside Bucket 2 (completely
+  /// isolated from Bucket 1). Enforces Bucket 2's separate storage cap.
+  Future<void> saveParentStudioCard({
+    required String cardId,
+    required Map<String, List<int>> files,
+    DateTime? now,
+  }) async {
+    final newBytes = files.values.fold<int>(0, (sum, data) => sum + data.length);
+    final existingBytes = _bucket2Index[cardId]?.sizeBytes ?? 0;
+    final projectedTotal = parentStudioUsedBytes - existingBytes + newBytes;
+
+    if (projectedTotal > parentStudioCapBytes) {
+      throw StorageCapExceededException(
+        'parent_studio',
+        projectedTotal,
+        parentStudioCapBytes,
+      );
+    }
+
+    final timestamp = now ?? DateTime.now();
+    final stagingDir = Directory(
+      p.join(_stagingRootDir.path, 'studio_${cardId}_${timestamp.microsecondsSinceEpoch}'),
+    );
+    await stagingDir.create(recursive: true);
+
+    try {
+      final stagingNorm = p.normalize(stagingDir.path);
+      for (final entry in files.entries) {
+        final destPath = p.normalize(p.join(stagingNorm, entry.key));
+        if (!p.isWithin(stagingNorm, destPath)) {
+          throw const FormatException('Invalid relative file path');
+        }
+        final outFile = File(destPath);
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(entry.value, flush: true);
+      }
+
+      final targetDir = Directory(p.join(parentStudioBucketDir.path, cardId));
+      await _atomicSwap(stagingDir, targetDir);
+
+      _bucket2Index[cardId] = StoredCardRecord(
+        cardId: cardId,
+        sizeBytes: newBytes,
+        installedAt: timestamp,
+        lastViewedAt: timestamp,
+      );
+      await _saveIndex(_bucket2IndexFile, _bucket2Index);
+    } finally {
+      if (await stagingDir.exists()) {
+        await stagingDir.delete(recursive: true);
+      }
+    }
+  }
+
+  Future<bool> hasLibraryCard(String cardId) async {
+    if (!_bucket1Index.containsKey(cardId)) return false;
+    return Directory(p.join(libraryBucketDir.path, cardId)).exists();
+  }
+
+  Future<bool> hasParentStudioCard(String cardId) async {
+    if (!_bucket2Index.containsKey(cardId)) return false;
+    return Directory(p.join(parentStudioBucketDir.path, cardId)).exists();
+  }
+
+  Future<List<String>> _evictBucket1LruIfNeeded({String? protectedCardId}) async {
+    final evicted = <String>[];
+
+    while (libraryUsedBytes > libraryBudgetBytes ||
+        _bucket1Index.length > libraryMaxCards) {
+      final candidates = _bucket1Index.values
+          .where((r) => r.cardId != protectedCardId)
+          .toList();
+      if (candidates.isEmpty) break;
+
+      // Oldest viewed first (LRU)
+      candidates.sort((a, b) => a.lastViewedAt.compareTo(b.lastViewedAt));
+      final victim = candidates.first;
+
+      final dir = Directory(p.join(libraryBucketDir.path, victim.cardId));
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      _bucket1Index.remove(victim.cardId);
+      evicted.add(victim.cardId);
+    }
+
+    if (evicted.isNotEmpty) {
+      await _saveIndex(_bucket1IndexFile, _bucket1Index);
+    }
+    return evicted;
+  }
+
+  Future<void> _atomicSwap(Directory stagingDir, Directory targetDir) async {
+    Directory? backupDir;
+    if (await targetDir.exists()) {
+      backupDir = Directory(
+        '${targetDir.path}.old_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await targetDir.rename(backupDir.path);
+    }
+    try {
+      await stagingDir.rename(targetDir.path);
+    } catch (err) {
+      if (backupDir != null && await backupDir.exists()) {
+        await backupDir.rename(targetDir.path);
+      }
+      rethrow;
+    }
+    if (backupDir != null && await backupDir.exists()) {
+      await backupDir.delete(recursive: true);
+    }
+  }
+
+  Future<void> _loadIndex(
+    File file,
+    Map<String, StoredCardRecord> target,
+  ) async {
+    target.clear();
+    if (!await file.exists()) return;
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        for (final entry in decoded.entries) {
+          if (entry.value is Map<String, dynamic>) {
+            target[entry.key] =
+                StoredCardRecord.fromJson(entry.value as Map<String, dynamic>);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveIndex(
+    File file,
+    Map<String, StoredCardRecord> source,
+  ) async {
+    final encoded = jsonEncode({
+      for (final e in source.entries) e.key: e.value.toJson(),
+    });
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(encoded, flush: true);
+    if (await file.exists()) {
+      await file.delete();
+    }
+    await tmp.rename(file.path);
+  }
+}
