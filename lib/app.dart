@@ -13,6 +13,7 @@ import 'engine/presentation_engine.dart';
 import 'models/app_settings.dart';
 import 'models/kid_profile.dart';
 import 'models/learning_card.dart';
+import 'models/parent_studio_card.dart';
 import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
 import 'player/voice_player.dart';
@@ -70,6 +71,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   String? _selectedTopicFilter;
 
   AppSettings _settings = const AppSettings();
+  List<ParentStudioCardManifest> _parentStudioCards = const [];
   List<FeedCardItem> _feedItems = const [];
   Size? _lastAppliedOrientationSize;
   CardFeedController? _feedController;
@@ -137,6 +139,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _storageManager!.parentStudioBucketDir,
     );
     _studioRepository = ParentStudioRepository(storage: _storageManager!);
+    _parentStudioCards = await _studioRepository!.listCards();
 
     if (!mounted) return;
 
@@ -150,6 +153,49 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }
   }
 
+  Future<void> _reloadStudioCards() async {
+    final repo = _studioRepository;
+    if (repo == null) return;
+    final cards = await repo.listCards();
+    if (!mounted) return;
+    setState(() {
+      _parentStudioCards = cards;
+      _rebuildFeedQueue();
+    });
+  }
+
+  void _previewStudioCard(ParentStudioCardManifest card) {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null || !_cardServer.isRunning) return;
+    final item = FeedCardItem(
+      cardId: card.id,
+      title: card.title.isEmpty ? 'Made by You' : card.title,
+      languageCode: 'en',
+      topic: 'parent_studio',
+      url: _cardServer.urlForLocalCard('parent_studio', card.id),
+    );
+    unawaited(
+      Navigator.of(navContext).push<void>(
+        MaterialPageRoute(
+          builder: (ctx) => Scaffold(
+            backgroundColor: const Color(0xFF0B0D12),
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF0B0D12),
+              foregroundColor: Colors.white,
+              title: Text(item.title),
+            ),
+            body: KidViewportShell(
+              child: CardFeedView(
+                items: [item],
+                voicePlayer: _voicePlayer,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _rebuildFeedQueue() {
     final profile = _settings.activeProfile;
     if (profile == null || !_cardServer.isRunning) {
@@ -157,26 +203,46 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       return;
     }
 
+    final catalog = <LearningCard>[
+      ...LearningCard.bundledSamples,
+      ..._parentStudioCards.map((c) => c.toLearningCard()),
+    ];
+
     final presented = _engine.buildQueue(
       profile: profile,
-      catalog: LearningCard.bundledSamples,
+      catalog: catalog,
       count: 30,
       topicFilter: _selectedTopicFilter,
     );
 
     _feedItems = presented.map((p) {
-      final folder = p.card.bundleFolder ?? p.card.id;
       final queryParams = <String, String>{
         'lang': p.languageCode,
         if (p.languageCode == 'zh-TW')
           'zhuyin': profile.showZhuyin ? '1' : '0',
+      };
+      final Uri url = switch (p.card.source) {
+        CardSourceBucket.parentStudio => _cardServer.urlForLocalCard(
+            'parent_studio',
+            p.card.id,
+            queryParams: queryParams,
+          ),
+        CardSourceBucket.library => _cardServer.urlForLocalCard(
+            'library_bank',
+            p.card.id,
+            queryParams: queryParams,
+          ),
+        CardSourceBucket.bundledSample => _cardServer.urlForBundledCard(
+            p.card.bundleFolder ?? p.card.id,
+            queryParams: queryParams,
+          ),
       };
       return FeedCardItem(
         cardId: p.card.id,
         title: p.card.titleForLanguage(p.languageCode),
         languageCode: p.languageCode,
         topic: p.card.topic,
-        url: _cardServer.urlForBundledCard(folder, queryParams: queryParams),
+        url: url,
       );
     }).toList();
   }
@@ -274,6 +340,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           suggestionService: _suggestionService,
           studioRepository: _studioRepository,
           onSettingsChanged: (updated) => _updateSettings(updated),
+          onStudioCardsChanged: () => unawaited(_reloadStudioCards()),
+          onPreviewStudioCard: _previewStudioCard,
         ),
       ),
     );
@@ -357,6 +425,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               suggestionService: _suggestionService,
               studioRepository: _studioRepository,
               onSettingsChanged: (updated) => _updateSettings(updated),
+              onStudioCardsChanged: () => unawaited(_reloadStudioCards()),
+              onPreviewStudioCard: _previewStudioCard,
               isParentDeviceHome: true,
               onPreviewKidFeed: () {
                 setState(() {

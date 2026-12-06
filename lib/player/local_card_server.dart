@@ -156,9 +156,39 @@ class LocalCardServer {
       }
 
       final bytes = await file.readAsBytes();
-      res.statusCode = HttpStatus.ok;
+      final totalLength = bytes.length;
       res.headers.contentType = _contentTypeForPath(targetPath);
-      res.headers.contentLength = bytes.length;
+      res.headers.set('Accept-Ranges', 'bytes');
+
+      final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+      if (rangeHeader != null && rangeHeader.startsWith('bytes=') && totalLength > 0) {
+        final spec = rangeHeader.substring('bytes='.length).split(',').first.trim();
+        final parts = spec.split('-');
+        final start = int.tryParse(parts[0]) ?? 0;
+        final parsedEnd =
+            parts.length > 1 && parts[1].isNotEmpty ? int.tryParse(parts[1]) : null;
+        final end = (parsedEnd ?? (totalLength - 1)).clamp(0, totalLength - 1);
+
+        if (start < 0 || start >= totalLength || start > end) {
+          res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          res.headers.set('Content-Range', 'bytes */$totalLength');
+          await res.close();
+          return;
+        }
+
+        final slice = bytes.sublist(start, end + 1);
+        res.statusCode = HttpStatus.partialContent;
+        res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
+        res.headers.contentLength = slice.length;
+        if (request.method == 'GET') {
+          res.add(slice);
+        }
+        await res.close();
+        return;
+      }
+
+      res.statusCode = HttpStatus.ok;
+      res.headers.contentLength = totalLength;
       if (request.method == 'GET') {
         res.add(bytes);
       }
@@ -193,10 +223,20 @@ class LocalCardServer {
         return ContentType('image', 'webp');
       case '.mp3':
         return ContentType('audio', 'mpeg');
+      case '.m4a':
+        return ContentType('audio', 'mp4');
+      case '.aac':
+        return ContentType('audio', 'aac');
       case '.wav':
         return ContentType('audio', 'wav');
       case '.ogg':
         return ContentType('audio', 'ogg');
+      case '.mp4':
+        return ContentType('video', 'mp4');
+      case '.mov':
+        return ContentType('video', 'quicktime');
+      case '.webm':
+        return ContentType('video', 'webm');
       case '.wasm':
         return ContentType('application', 'wasm');
       case '.glb':

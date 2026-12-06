@@ -51,10 +51,15 @@ class PresentationEngine {
     final eligible = <LearningCard>[];
     for (final card in catalog) {
       if (!card.isEligibleForFeed) continue;
-      if (childAge < card.minAge || childAge > card.maxAge) continue;
+      if (card.source == CardSourceBucket.parentStudio) {
+        if (!card.isVisibleToProfile(profile.id)) continue;
+      } else {
+        if (childAge < card.minAge || childAge > card.maxAge) continue;
+      }
       if (topicFilter != null && topicFilter.isNotEmpty) {
         if (card.topic != topicFilter) continue;
-      } else if (!profile.enabledTopics.contains(card.topic)) {
+      } else if (card.source != CardSourceBucket.parentStudio &&
+          !profile.enabledTopics.contains(card.topic)) {
         continue;
       }
       if (_eligibleLanguagesForCard(card, profile).isEmpty) continue;

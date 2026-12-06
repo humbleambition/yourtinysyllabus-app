@@ -99,3 +99,11 @@
   - Built `VideoStudioScreen` with `video_player` preview (plus graceful headless timeline fallback), draggable Start/End trim handles, **Mute Original Audio** switch, **Loop Trimmed Clip** toggle (never auto-advances), 4 background music mood loops (`upbeat`, `silly`, `calm`, `adventure`) with volume balance slider, and timestamped SFX drops (`boing`, `giggle`, `applause`, `whoosh`).
   - Wired `VideoStudioScreen` into `ParentStudioTab`'s **Customize / Make It Fun** flow.
   - Added widget & HTML verification test `test/video_studio_test.dart` (24/24 tests passing, `flutter analyze` clean).
+
+## Phase 2 / Milestone 5 — Seamless Kid Feed Playback & Presentation Engine Integration
+- **Date**: 2026-12-05
+- **Completed**:
+  - Updated `PresentationEngine` to strictly filter `CardSourceBucket.parentStudio` cards by `recipientProfileIds` (`["all"]` or active child's `profile.id`) and serve them alongside library cards.
+  - Enhanced `LocalCardServer` with video/audio MIME types (`.mp4`, `.mov`, `.webm`, `.m4a`, `.aac`) and HTTP `Range` (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`) support so trimmed HTML5 `<video>` seeking works cleanly on iOS WKWebView and Android WebView.
+  - Wired `YourTinySyllabusApp` to merge Bucket 2 Parent Studio cards into the Kid Feed queue, reload automatically on Studio edits, and provide full-screen single-card preview inside Parent Studio.
+  - Added integration tests `test/phase2_feed_integration_test.dart` (26/26 tests passing, `flutter analyze` clean).
