@@ -35,3 +35,11 @@
   - Built `PresentationEngine`: serves only `reviewed` library cards (plus `parentStudio`), matches computed age and active topics, groups ordered `series` clusters consecutively, picks one language per card via weighted sliders, and enforces an 18-card (15–20 range) same-card cooldown across all languages.
   - Built `OfflineStorageManager` with isolated Bucket 1 (`library_bank`, atomic temp-folder unzip swap, Zip Slip guard, `min_app_version` manifest check, LRU eviction) and Bucket 2 (`parent_studio`, separate cap), plus JSON-backed `AppStateStore` with backup export/import.
   - Added unit tests covering birthday-to-age, 18-card same-card cooldown, series ordering, and two-bucket storage isolation.
+
+## Milestone 4 — 60-Second Onboarding, Gentle "Goodnight" Timer & Parent Gate
+- **Date**: 2026-12-05
+- **Completed**:
+  - Built 3-step `OnboardingFlow` (1: child name/avatar/birthday with live computed age, 2: language selection including `zh-TW` Taiwan Mandarin + Zhuyin toggle, 3: launch into feed).
+  - Built `GoodnightTimerController` (`Off / 15 min / 30 min / 10 cards`) and calm, sleepy `GoodnightScreen` ("Tap a grown-up to continue").
+  - Built strict `ParentGateHoldCorner` (invisible 3-second top-right long-press; zero clickable buttons in Kid Feed), `ParentGateChallenge` (randomized two-digit addition/multiplication), and `ParentGateScreen` (spoken *"Ask a grown-up!"* cue + big obvious Back arrow).
+  - Added unit tests for Parent Gate math validation and Goodnight session timer.
