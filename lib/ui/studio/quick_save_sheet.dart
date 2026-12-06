@@ -1,0 +1,345 @@
+import 'package:flutter/material.dart';
+
+import '../../models/kid_profile.dart';
+import '../../models/parent_studio_card.dart';
+import '../../storage/offline_storage_manager.dart';
+import '../../storage/parent_studio_repository.dart';
+import '../../studio/studio_media_services.dart';
+import 'recipient_selector.dart';
+
+/// Fast 2-Tap Upload ("Quick Save") screen:
+/// Pick photo/video -> optional title/voice label + Recipient Checkboxes ->
+/// Save to Feed in 1 tap, or tap "Customize / Make It Fun" to open Photo or
+/// Video Studio.
+class QuickSaveStudioScreen extends StatefulWidget {
+  const QuickSaveStudioScreen({
+    super.key,
+    required this.media,
+    required this.profiles,
+    required this.repository,
+    this.voiceRecorder,
+    this.onCustomize,
+  });
+
+  final PickedStudioMedia media;
+  final List<KidProfile> profiles;
+  final ParentStudioRepository repository;
+  final StudioVoiceRecorder? voiceRecorder;
+  final Future<ParentStudioCardManifest?> Function(
+    BuildContext context,
+    ParentStudioCardManifest draftManifest,
+    PickedStudioMedia media,
+    Map<String, List<int>> extraAudioFiles,
+  )? onCustomize;
+
+  @override
+  State<QuickSaveStudioScreen> createState() => _QuickSaveStudioScreenState();
+}
+
+class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
+  final TextEditingController _titleController = TextEditingController();
+  late final StudioVoiceRecorder _recorder;
+
+  List<String> _recipients = const [ParentStudioCardManifest.allKidsRecipient];
+  RecordedVoiceClip? _voiceLabel;
+  bool _recording = false;
+  bool _saving = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _recorder = widget.voiceRecorder ?? LocalFallbackVoiceRecorder();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  int get _estimatedBundleBytes =>
+      widget.media.bytes.length +
+      (_voiceLabel?.bytes.length ?? 0) +
+      20 * 1024; // ~20 KB overhead for HTML5 player & manifest
+
+  bool get _exceedsCap => widget.repository.wouldExceedCap(_estimatedBundleBytes);
+
+  ParentStudioCardManifest _buildDraftManifest() {
+    final now = DateTime.now().toUtc();
+    final id = 'studio_${now.microsecondsSinceEpoch}';
+    final mediaFile = 'media${widget.media.extension}';
+    final voiceFile =
+        _voiceLabel != null ? 'audio/voice_label${_voiceLabel!.extension}' : null;
+
+    return ParentStudioCardManifest(
+      id: id,
+      type: widget.media.type,
+      title: _titleController.text.trim(),
+      createdAt: now,
+      recipientProfileIds: List<String>.from(_recipients),
+      mediaFile: mediaFile,
+      voiceLabelFile: voiceFile,
+      videoTrim: widget.media.type == StudioCardType.video
+          ? const VideoTrimConfig()
+          : null,
+    );
+  }
+
+  Map<String, List<int>> _buildExtraAudio() {
+    if (_voiceLabel == null) return const {};
+    return {'audio/voice_label${_voiceLabel!.extension}': _voiceLabel!.bytes};
+  }
+
+  Future<void> _toggleVoiceRecording() async {
+    if (_recording) {
+      final clip = await _recorder.stopRecording();
+      if (!mounted) return;
+      setState(() {
+        _recording = false;
+        _voiceLabel = clip;
+      });
+    } else {
+      await _recorder.startRecording();
+      if (!mounted) return;
+      setState(() => _recording = true);
+    }
+  }
+
+  Future<void> _saveQuick() async {
+    if (_saving || _exceedsCap) return;
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+
+    try {
+      final manifest = _buildDraftManifest();
+      final saved = await widget.repository.saveCard(
+        manifest: manifest,
+        mediaBytes: widget.media.bytes,
+        extraAudioFiles: _buildExtraAudio(),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop<ParentStudioCardManifest>(saved);
+    } on StorageCapExceededException {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _errorText =
+            'Bucket 2 (Parent Studio) storage cap reached. Increase your cap in Controls or delete older cards.';
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _errorText = 'Could not save card: $err';
+      });
+    }
+  }
+
+  Future<void> _openStudioEditor() async {
+    final handler = widget.onCustomize;
+    if (handler == null) return;
+    final draft = _buildDraftManifest();
+    final saved = await handler(
+      context,
+      draft,
+      widget.media,
+      _buildExtraAudio(),
+    );
+    if (saved != null && mounted) {
+      Navigator.of(context).pop<ParentStudioCardManifest>(saved);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPhoto = widget.media.type == StudioCardType.photo;
+    final sizeMb = (widget.media.bytes.length / (1024 * 1024)).toStringAsFixed(2);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          isPhoto ? 'Quick Save Photo' : 'Quick Save Video',
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // Media preview header
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              height: 200,
+              color: const Color(0xFF111827),
+              alignment: Alignment.center,
+              child: isPhoto
+                  ? Image.memory(
+                      widget.media.bytes,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.photo_rounded,
+                        size: 56,
+                        color: Colors.white54,
+                      ),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.videocam_rounded,
+                          size: 56,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.media.filename,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '$sizeMb MB',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const ValueKey('quick-save-title'),
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Short title (optional)',
+              hintText: 'e.g. Grandma’s Puppy or Park Slide',
+              border: OutlineInputBorder(),
+            ),
+            textCapitalization: TextCapitalization.sentences,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: Icon(
+                _recording
+                    ? Icons.stop_circle_rounded
+                    : Icons.mic_rounded,
+                color: _recording ? Colors.red : const Color(0xFF4F46E5),
+              ),
+              title: Text(
+                _recording
+                    ? 'Recording voice label…'
+                    : _voiceLabel != null
+                        ? 'Voice label recorded (${(_voiceLabel!.durationMs / 1000).toStringAsFixed(1)}s)'
+                        : 'Optional voice label',
+              ),
+              subtitle: const Text('Tap to record a short greeting'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_voiceLabel != null && !_recording)
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Remove voice label',
+                      onPressed: () => setState(() => _voiceLabel = null),
+                    ),
+                  FilledButton.tonal(
+                    onPressed: _toggleVoiceRecording,
+                    child: Text(_recording ? 'Stop' : 'Record'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'Who should see this card?',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          RecipientSelector(
+            profiles: widget.profiles,
+            selectedRecipientIds: _recipients,
+            onChanged: (next) => setState(() => _recipients = next),
+          ),
+          if (_exceedsCap || _errorText != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFCA5A5)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded, color: Color(0xFFB91C1C)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _errorText ??
+                          'This card would exceed your Bucket 2 Parent Studio cap. Raise the cap in Controls or remove an older card.',
+                      style: const TextStyle(
+                        color: Color(0xFF991B1B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            key: const ValueKey('quick-save-submit'),
+            onPressed: (_saving || _exceedsCap) ? null : _saveQuick,
+            icon: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.check_circle_rounded),
+            label: Text(_saving ? 'Saving…' : 'Save to Feed'),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              textStyle: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          if (widget.onCustomize != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('quick-save-customize'),
+              onPressed: _saving ? null : _openStudioEditor,
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: Text(
+                isPhoto
+                    ? 'Customize / Make It Fun (Photo Studio)'
+                    : 'Customize / Make It Fun (Video Studio)',
+              ),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

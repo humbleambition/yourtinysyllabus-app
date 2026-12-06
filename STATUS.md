@@ -1,13 +1,14 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-05 22:50 by Gemini
+Updated: 2026-12-05 23:05 by Gemini
 State: active
-One-line summary: Phase 2 Milestone 1 complete (.ytscard bundler, Bucket 2 repository, Parent Device Mode; 21/21 tests passing).
+One-line summary: Phase 2 Milestones 1–2 complete (Parent Studio Hub, Quick Save, recipient checkboxes; 22/22 tests passing).
 
 ## Done this session
-• Phase 2 Milestone 1: `.ytscard` manifest/HTML5 generator/ZIP bundler with Zip Slip guard, `ParentStudioRepository` in isolated Bucket 2, and Parent Device Mode toggle/launch flow
+• Phase 2 Milestone 1: `.ytscard` bundler with Zip Slip guard, Bucket 2 repository, Parent Device Mode
+• Phase 2 Milestone 2: Parent Studio Hub tab (storage meter, card grid, export/delete/edit recipients), Fast 2-Tap Upload ("Quick Save"), multi-kid recipient checkboxes
 
 ## Next step
-• Build Phase 2 Milestone 2: Parent Studio Hub tab, Fast 2-Tap Upload ("Quick Save"), and multi-kid recipient checkboxes
+• Build Phase 2 Milestone 3: Interactive Photo Studio (crop/rotate, draggable stickers, tap-zone voice/SFX hotspots, Peekaboo reveal)
 
 ## Waiting on Jen
 • nothing
@@ -16,6 +17,7 @@ One-line summary: Phase 2 Milestone 1 complete (.ytscard bundler, Bucket 2 repos
 • none
 
 ## Log
+• 2026-12-05 Gemini: Phase 2 Milestone 2 committed & pushed (Parent Studio Hub, Quick Save, recipient checkboxes; 22/22 tests)
 • 2026-12-05 Gemini: Phase 2 Milestone 1 committed & pushed (.ytscard bundler, Bucket 2 repo, Parent Device Mode; 21/21 tests)
 • 2026-12-05 Gemini: Shipped Phase 1 Core Shell (Milestones 1–5), flutter analyze clean, 17/17 tests green, pushed to origin/main
 • 2026-12-05 Gemini: Completed Milestone 4 onboarding, Goodnight timer, and Parent Gate

@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
+import '../../models/parent_studio_card.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
+import '../../studio/studio_media_services.dart';
+import '../studio/parent_studio_tab.dart';
 import 'content_controls_tab.dart';
 import 'profiles_tab.dart';
 import 'recently_seen_tab.dart';
 import 'suggest_and_about_tab.dart';
 
-/// Locked Parent Zone host screen (only reachable after passing Parent Gate).
+/// Locked Parent Zone host screen (only reachable after passing Parent Gate,
+/// or directly on launch when Parent Device Mode is enabled).
 class ParentZoneScreen extends StatefulWidget {
   const ParentZoneScreen({
     super.key,
@@ -18,6 +22,12 @@ class ParentZoneScreen extends StatefulWidget {
     required this.suggestionService,
     required this.onSettingsChanged,
     this.studioRepository,
+    this.mediaPicker,
+    this.shareService,
+    this.voiceRecorder,
+    this.onStudioCardsChanged,
+    this.onPreviewStudioCard,
+    this.onOpenStudioEditor,
     this.isParentDeviceHome = false,
     this.onPreviewKidFeed,
   });
@@ -27,6 +37,17 @@ class ParentZoneScreen extends StatefulWidget {
   final SuggestionService suggestionService;
   final void Function(AppSettings updated) onSettingsChanged;
   final ParentStudioRepository? studioRepository;
+  final StudioMediaPicker? mediaPicker;
+  final StudioCardShareService? shareService;
+  final StudioVoiceRecorder? voiceRecorder;
+  final VoidCallback? onStudioCardsChanged;
+  final void Function(ParentStudioCardManifest card)? onPreviewStudioCard;
+  final Future<ParentStudioCardManifest?> Function(
+    BuildContext context,
+    ParentStudioCardManifest draftManifest,
+    PickedStudioMedia media,
+    Map<String, List<int>> extraAudioFiles,
+  )? onOpenStudioEditor;
   final bool isParentDeviceHome;
   final VoidCallback? onPreviewKidFeed;
 
@@ -42,6 +63,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   void initState() {
     super.initState();
     _settings = widget.initialSettings;
+    _tabIndex = widget.isParentDeviceHome ? 0 : 0;
   }
 
   void _applySettings(AppSettings updated) {
@@ -80,18 +102,30 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
         ],
       ),
       body: switch (_tabIndex) {
-        0 => ProfilesTab(
+        0 => widget.studioRepository != null
+            ? ParentStudioTab(
+                settings: _settings,
+                repository: widget.studioRepository!,
+                mediaPicker: widget.mediaPicker,
+                shareService: widget.shareService,
+                voiceRecorder: widget.voiceRecorder,
+                onCardsChanged: widget.onStudioCardsChanged,
+                onPreviewCard: widget.onPreviewStudioCard,
+                onOpenStudioEditor: widget.onOpenStudioEditor,
+              )
+            : const Center(child: Text('Parent Studio storage initializing…')),
+        1 => ProfilesTab(
             settings: _settings,
             onSettingsChanged: _applySettings,
           ),
-        1 => activeProfile != null
+        2 => activeProfile != null
             ? RecentlySeenTab(
                 profile: activeProfile,
                 onProfileChanged: (p) =>
                     _applySettings(_settings.updateProfile(p)),
               )
             : const Center(child: Text('Add a child profile first.')),
-        2 => activeProfile != null
+        3 => activeProfile != null
             ? ContentControlsTab(
                 settings: _settings,
                 profile: activeProfile,
@@ -111,6 +145,10 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
         selectedIndex: _tabIndex,
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
         destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.auto_awesome_rounded),
+            label: 'Studio',
+          ),
           NavigationDestination(
             icon: Icon(Icons.child_care_rounded),
             label: 'Profiles',

@@ -72,3 +72,12 @@
   - Extended `OfflineStorageManager` with Bucket 2 delete/dir helpers and built `ParentStudioRepository` (save, list, update metadata/recipients, delete, cap warning check, `.ytscard` export/import).
   - Added `parentDeviceMode` to `AppSettings`, toggle in `ContentControlsTab`, and direct launch into `ParentZoneScreen` with one-tap **Preview Kid Feed** button in `app.dart`.
   - Added `test/parent_studio_bundle_test.dart` (21/21 tests passing, `flutter analyze` clean).
+
+## Phase 2 / Milestone 2 — Parent Studio Hub, Fast 2-Tap Upload & Multi-Kid Recipient Checkboxes
+- **Date**: 2026-12-05
+- **Completed**:
+  - Added `image_picker`, `video_player`, and `share_plus` dependencies behind clean testable service abstractions (`StudioMediaPicker`, `StudioCardShareService`, `StudioVoiceRecorder`).
+  - Built `RecipientSelector` (individual Kid Profile checkboxes + one-tap **All Kids** toggle).
+  - Built `QuickSaveStudioScreen` (Fast 2-Tap Upload with optional title, optional voice label, recipient checkboxes, pre-save Bucket 2 cap warning, **Save to Feed**, and **Customize / Make It Fun** handoff).
+  - Built `ParentStudioTab` (Bucket 2 storage meter, big **+ Add Photo / Video** button, card grid with thumbnail, recipient badges, Preview, Edit Recipients, Export `.ytscard`, and Delete) and wired it into `ParentZoneScreen` as the **Studio** tab.
+  - Added widget test `test/parent_studio_hub_test.dart` (22/22 tests passing, `flutter analyze` clean).
