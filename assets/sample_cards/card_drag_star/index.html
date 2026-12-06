@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Drag the Star</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      background: linear-gradient(180deg, #0F172A 0%, #1E1B4B 60%, #312E81 100%);
+      color: #F8FAFC; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 36px 18px 40px;
+    }
+    .badge { background: rgba(255,255,255,0.14); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 15px; }
+    h1 { font-size: 26px; text-align: center; margin: 8px 0; }
+    #stage {
+      width: 100%; max-width: 340px; height: 380px; border-radius: 28px;
+      background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.2);
+      touch-action: none;
+    }
+    .status { font-size: 20px; font-weight: 700; min-height: 28px; color: #FDE047; }
+  </style>
+</head>
+<body>
+  <div class="badge">Fine Motor · Drag &amp; Swipe Lock</div>
+  <h1>Drag the Star to the Moon!</h1>
+  <canvas id="stage" width="340" height="380"></canvas>
+  <div id="status" class="status">Swipe locks while dragging</div>
+
+  <script type="module">
+    function send(type, payload = {}) {
+      const msg = JSON.stringify({ type, ...payload });
+      if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
+        window.YtsBridge.postMessage(msg);
+      }
+    }
+
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const status = document.getElementById('status');
+
+    const moon = { x: 255, y: 95, r: 46 };
+    const star = { x: 90, y: 290, r: 38 };
+    let dragging = false;
+    let completed = false;
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Dashed guide
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath();
+      ctx.moveTo(star.x, star.y);
+      ctx.lineTo(moon.x, moon.y);
+      ctx.stroke();
+      ctx.restore();
+
+      // Moon target
+      ctx.save();
+      ctx.fillStyle = completed ? '#4ADE80' : '#E2E8F0';
+      ctx.beginPath();
+      ctx.arc(moon.x, moon.y, moon.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '42px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🌙', moon.x, moon.y + 2);
+      ctx.restore();
+
+      // Draggable Star
+      ctx.save();
+      ctx.fillStyle = dragging ? '#FEF08A' : '#FACC15';
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '40px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⭐', star.x, star.y + 2);
+      ctx.restore();
+    }
+
+    function toCanvasCoords(evt) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((evt.clientX - rect.left) / rect.width) * canvas.width,
+        y: ((evt.clientY - rect.top) / rect.height) * canvas.height,
+      };
+    }
+
+    canvas.addEventListener('pointerdown', (evt) => {
+      const p = toCanvasCoords(evt);
+      const dist = Math.hypot(p.x - star.x, p.y - star.y);
+      if (dist <= star.r + 18) {
+        dragging = true;
+        canvas.setPointerCapture(evt.pointerId);
+        status.textContent = 'Feed swipe locked...';
+        send('lock_swipe');
+        draw();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (evt) => {
+      if (!dragging) return;
+      const p = toCanvasCoords(evt);
+      star.x = Math.max(star.r, Math.min(canvas.width - star.r, p.x));
+      star.y = Math.max(star.r, Math.min(canvas.height - star.r, p.y));
+      draw();
+    });
+
+    function release(evt) {
+      if (!dragging) return;
+      dragging = false;
+      send('unlock_swipe');
+      const distToMoon = Math.hypot(star.x - moon.x, star.y - moon.y);
+      if (distToMoon <= moon.r + 22) {
+        completed = true;
+        star.x = moon.x;
+        star.y = moon.y;
+        status.textContent = 'You did it! Swipe unlocked!';
+        send('play_voice', { id: 'star_moon_complete' });
+        send('complete', { cardId: 'card_drag_star' });
+      } else {
+        status.textContent = 'Keep dragging to the moon!';
+        send('wrong_try', { reason: 'missed_target' });
+      }
+      draw();
+    }
+
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+
+    window.ytsOnActive = () => { draw(); };
+    window.ytsOnInactive = () => {
+      if (dragging) {
+        dragging = false;
+        send('unlock_swipe');
+      }
+    };
+
+    draw();
+    send('ready', { cardId: 'card_drag_star', lang: 'en' });
+  </script>
+</body>
+</html>

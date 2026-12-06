@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Números en Español</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      background: linear-gradient(165deg, #DBEAFE 0%, #BFDBFE 50%, #93C5FD 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 40px 24px 48px; color: #1E3A8A;
+    }
+    .badge { background: rgba(255,255,255,0.88); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; }
+    h1 { font-size: 30px; text-align: center; margin: 10px 0; }
+    .apples { font-size: 48px; letter-spacing: 8px; margin: 8px 0; }
+    .nums { display: flex; gap: 18px; }
+    .num-btn {
+      width: 92px; height: 92px; border-radius: 26px; border: 5px solid #FFFFFF;
+      background: #2563EB; color: #FFFFFF; font-size: 42px; font-weight: 900;
+      box-shadow: 0 10px 20px rgba(30,58,138,0.22); cursor: pointer;
+    }
+    .num-btn:active { transform: scale(0.92); }
+    .num-btn.win { background: #16A34A; }
+    .status { font-size: 22px; font-weight: 800; min-height: 30px; color: #15803D; }
+    .hint { font-size: 14px; opacity: 0.75; }
+  </style>
+</head>
+<body>
+  <div class="badge">Números · Español</div>
+  <div style="text-align:center">
+    <h1>¿Cuántas manzanas hay?</h1>
+    <div class="apples">🍎 🍎 🍎</div>
+    <div id="status" class="status"></div>
+  </div>
+  <div class="nums">
+    <button class="num-btn" data-num="1">1</button>
+    <button class="num-btn" data-num="2">2</button>
+    <button class="num-btn" data-num="3">3</button>
+  </div>
+  <div class="hint">Desliza hacia arriba</div>
+
+  <script type="module">
+    function send(type, payload = {}) {
+      const msg = JSON.stringify({ type, ...payload });
+      if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
+        window.YtsBridge.postMessage(msg);
+      }
+    }
+
+    const status = document.getElementById('status');
+    document.querySelectorAll('.num-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.num === '3') {
+          btn.classList.add('win');
+          status.textContent = '¡Muy bien! ¡Tres!';
+          send('play_voice', { id: 'es_three_correct' });
+          send('complete', { cardId: 'card_es_numbers' });
+        } else {
+          status.textContent = '¡Intenta otra vez!';
+          send('wrong_try', { attempt: btn.dataset.num });
+        }
+      });
+    });
+
+    window.ytsOnActive = () => { send('play_voice', { id: 'es_three_prompt' }); };
+    window.ytsOnInactive = () => {};
+    send('ready', { cardId: 'card_es_numbers', lang: 'es' });
+  </script>
+</body>
+</html>

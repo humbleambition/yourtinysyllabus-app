@@ -16,3 +16,13 @@
   - Configured COPPA-compliant AndroidManifest (`AD_ID` removed, loopback-only `network_security_config.xml`) and iOS `Info.plist` (portrait-only iPhone, all-orientations iPad, `NSAllowsLocalNetworking`).
   - Implemented `OrientationManager`, `SmartWakeLockController`, and `KidViewportShell` (safe-area bottom buffer + 9:16 tablet landscape pillarboxing).
   - Verified with `flutter analyze` and `flutter test`.
+
+## Milestone 2 — Local Loopback Server & Pre-Warmed WebView Card Player
+- **Date**: 2026-12-05
+- **Completed**:
+  - Added `webview_flutter`, `webview_flutter_wkwebview`, `webview_flutter_android`, `path`, and `flutter_tts`.
+  - Built `LocalCardServer` (`http://127.0.0.1:<port>/`) serving bundled sample cards and local storage buckets with MIME types, CORS headers, and path-traversal protection.
+  - Configured iOS `AppDelegate.swift` with `AVAudioSession` `.playback` category (plays with physical mute switch on) and automatic deactivation on background.
+  - Built 3-slot pre-warmed `WebViewCardPool` (`allowsInlineMediaPlayback`, no user gesture required for media, `YtsBridge` JS channel) and `CardFeedView` vertical `PageView` with `lock_swipe`/`unlock_swipe` gesture arbitration.
+  - Bundled 4 interactive HTML5 test cards in `assets/sample_cards/` (`en`, `zh-TW` Traditional Chinese + Zhuyin, `es`, and interactive Canvas drag with `lock_swipe`).
+  - Added unit tests for `CardBridgeMessage` and `LocalCardServer`.

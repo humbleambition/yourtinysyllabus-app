@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>找找貓咪</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+    body {
+      background: linear-gradient(165deg, #FCE7F3 0%, #FBCFE8 50%, #F9A8D4 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 40px 24px 48px; color: #831843;
+    }
+    .badge { background: rgba(255,255,255,0.85); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; }
+    h1 { font-size: 30px; text-align: center; margin: 10px 0; }
+    .zhuyin { display: block; font-size: 15px; color: #9D174D; letter-spacing: 2px; margin-top: 4px; }
+    body.hide-zhuyin .zhuyin { display: none; }
+    .choices { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 320px; }
+    .card-btn {
+      background: #FFFFFF; border: 4px solid #F472B6; border-radius: 24px;
+      padding: 16px 20px; display: flex; align-items: center; gap: 18px;
+      box-shadow: 0 8px 20px rgba(131,24,67,0.12); cursor: pointer;
+    }
+    .card-btn:active { transform: scale(0.96); }
+    .card-btn.win { background: #DCFCE7; border-color: #22C55E; }
+    .emoji { font-size: 46px; }
+    .label { font-size: 26px; font-weight: 800; text-align: left; }
+    .status { font-size: 22px; font-weight: 800; min-height: 30px; color: #15803D; }
+    .hint { font-size: 14px; opacity: 0.75; }
+  </style>
+</head>
+<body>
+  <div class="badge">動物 · 臺灣華語</div>
+  <div>
+    <h1>哪一隻是貓咪？<span class="zhuyin">ㄋㄚˇ ㄧ ㄓ ㄕˋ ㄇㄠ ㄇㄧ</span></h1>
+    <div id="status" class="status"></div>
+  </div>
+  <div class="choices">
+    <button class="card-btn" data-animal="dog">
+      <span class="emoji">🐶</span>
+      <span class="label">狗狗<span class="zhuyin">ㄍㄡˇ ㄍㄡˇ</span></span>
+    </button>
+    <button class="card-btn" data-animal="cat">
+      <span class="emoji">🐱</span>
+      <span class="label">貓咪<span class="zhuyin">ㄇㄠ ㄇㄧ</span></span>
+    </button>
+    <button class="card-btn" data-animal="bird">
+      <span class="emoji">🐦</span>
+      <span class="label">小鳥<span class="zhuyin">ㄒㄧㄠˇ ㄋㄧㄠˇ</span></span>
+    </button>
+  </div>
+  <div class="hint">往上滑看下一張</div>
+
+  <script type="module">
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('zhuyin') === '0') {
+      document.body.classList.add('hide-zhuyin');
+    }
+
+    function send(type, payload = {}) {
+      const msg = JSON.stringify({ type, ...payload });
+      if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
+        window.YtsBridge.postMessage(msg);
+      }
+    }
+
+    const status = document.getElementById('status');
+    document.querySelectorAll('.card-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.animal === 'cat') {
+          btn.classList.add('win');
+          status.textContent = '答對了！是貓咪！';
+          send('play_voice', { id: 'zhtw_cat_correct' });
+          send('complete', { cardId: 'card_zhtw_animals' });
+        } else {
+          status.textContent = '再試試看喔！';
+          send('wrong_try', { attempt: btn.dataset.animal });
+        }
+      });
+    });
+
+    window.ytsOnActive = () => { send('play_voice', { id: 'zhtw_cat_prompt' }); };
+    window.ytsOnInactive = () => {};
+    send('ready', { cardId: 'card_zhtw_animals', lang: 'zh-TW' });
+  </script>
+</body>
+</html>

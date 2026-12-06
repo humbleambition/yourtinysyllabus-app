@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Find Blue</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      background: linear-gradient(165deg, #FEF3C7 0%, #FDE68A 45%, #FCD34D 100%);
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 40px 24px 48px; color: #1E293B;
+    }
+    .badge { background: rgba(255,255,255,0.85); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; color: #92400E; }
+    h1 { font-size: 32px; text-align: center; margin: 12px 0; line-height: 1.25; }
+    .grid { display: flex; gap: 22px; flex-wrap: wrap; justify-content: center; width: 100%; max-width: 340px; }
+    .shape {
+      width: 124px; height: 124px; border-radius: 999px; border: 6px solid #FFFFFF;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.16); cursor: pointer; transition: transform 0.16s ease;
+    }
+    .shape:active { transform: scale(0.92); }
+    .shape.shake { animation: shake 0.35s ease; }
+    .shape.win { transform: scale(1.14); box-shadow: 0 0 0 10px rgba(59,130,246,0.35); }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-8px); }
+      75% { transform: translateX(8px); }
+    }
+    .status { font-size: 22px; font-weight: 800; min-height: 32px; text-align: center; color: #1D4ED8; }
+    .hint { font-size: 14px; opacity: 0.7; }
+  </style>
+</head>
+<body>
+  <div class="badge">Colors · English</div>
+  <div>
+    <h1>Tap the Blue Circle!</h1>
+    <div id="status" class="status"></div>
+  </div>
+  <div class="grid">
+    <button class="shape" style="background:#EF4444" data-color="red" aria-label="Red"></button>
+    <button class="shape" style="background:#3B82F6" data-color="blue" aria-label="Blue"></button>
+    <button class="shape" style="background:#10B981" data-color="green" aria-label="Green"></button>
+  </div>
+  <div class="hint">Swipe up for next card</div>
+
+  <script type="module">
+    let audioCtx = null;
+    function send(type, payload = {}) {
+      const msg = JSON.stringify({ type, ...payload });
+      if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
+        window.YtsBridge.postMessage(msg);
+      }
+    }
+    function chime(freq) {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.32);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.32);
+      } catch (_) {}
+    }
+
+    const status = document.getElementById('status');
+    document.querySelectorAll('.shape').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const color = btn.dataset.color;
+        if (color === 'blue') {
+          btn.classList.add('win');
+          status.textContent = 'Great job! Blue!';
+          chime(660);
+          send('play_voice', { id: 'en_color_blue_correct' });
+          send('complete', { cardId: 'card_en_colors' });
+        } else {
+          btn.classList.remove('shake');
+          void btn.offsetWidth;
+          btn.classList.add('shake');
+          status.textContent = 'Try again!';
+          chime(220);
+          send('wrong_try', { attempt: color });
+        }
+      });
+    });
+
+    window.ytsOnActive = () => { send('play_voice', { id: 'en_color_blue_prompt' }); };
+    window.ytsOnInactive = () => { if (audioCtx && audioCtx.state === 'running') audioCtx.suspend(); };
+    window.addEventListener('yts:pause', () => { if (audioCtx && audioCtx.state === 'running') audioCtx.suspend(); });
+
+    send('ready', { cardId: 'card_en_colors', lang: 'en' });
+  </script>
+</body>
+</html>
