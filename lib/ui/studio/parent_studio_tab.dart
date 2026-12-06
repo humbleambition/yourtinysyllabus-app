@@ -5,6 +5,7 @@ import '../../models/app_settings.dart';
 import '../../models/parent_studio_card.dart';
 import '../../storage/parent_studio_repository.dart';
 import '../../studio/studio_media_services.dart';
+import 'photo_studio_screen.dart';
 import 'quick_save_sheet.dart';
 import 'recipient_selector.dart';
 
@@ -166,7 +167,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
           profiles: widget.settings.profiles,
           repository: widget.repository,
           voiceRecorder: widget.voiceRecorder,
-          onCustomize: widget.onOpenStudioEditor,
+          onCustomize: widget.onOpenStudioEditor ?? _defaultOpenStudioEditor,
         ),
       ),
     );
@@ -184,6 +185,28 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
         );
       }
     }
+  }
+
+  Future<ParentStudioCardManifest?> _defaultOpenStudioEditor(
+    BuildContext ctx,
+    ParentStudioCardManifest draftManifest,
+    PickedStudioMedia media,
+    Map<String, List<int>> extraAudioFiles,
+  ) {
+    if (media.type == StudioCardType.photo) {
+      return Navigator.of(ctx).push<ParentStudioCardManifest>(
+        MaterialPageRoute(
+          builder: (_) => PhotoStudioScreen(
+            draftManifest: draftManifest,
+            media: media,
+            repository: widget.repository,
+            initialExtraAudio: extraAudioFiles,
+            voiceRecorder: widget.voiceRecorder,
+          ),
+        ),
+      );
+    }
+    return Future<ParentStudioCardManifest?>.value(null);
   }
 
   Future<void> _editRecipients(ParentStudioCardManifest card) async {

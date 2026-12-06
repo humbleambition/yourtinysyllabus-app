@@ -81,3 +81,14 @@
   - Built `QuickSaveStudioScreen` (Fast 2-Tap Upload with optional title, optional voice label, recipient checkboxes, pre-save Bucket 2 cap warning, **Save to Feed**, and **Customize / Make It Fun** handoff).
   - Built `ParentStudioTab` (Bucket 2 storage meter, big **+ Add Photo / Video** button, card grid with thumbnail, recipient badges, Preview, Edit Recipients, Export `.ytscard`, and Delete) and wired it into `ParentZoneScreen` as the **Studio** tab.
   - Added widget test `test/parent_studio_hub_test.dart` (22/22 tests passing, `flutter analyze` clean).
+
+## Phase 2 / Milestone 3 — Fun Photo Studio (Crop/Rotate, Stickers, Tap-Zone Hotspots & Peekaboo)
+- **Date**: 2026-12-05
+- **Completed**:
+  - Built `PhotoStudioScreen` with an interactive 9:16 photo canvas supporting:
+    - **Crop & Rotate**: 9:16 Fill/Fit toggle and 90° rotation.
+    - **Stickers**: Kid-friendly sticker palette (`⭐ 💖 🕶️ 👑 💬 ✨ 🌈 🎈`) with drag-to-reposition and size slider.
+    - **Tap-Zone Sound Hotspots**: Tap anywhere on the photo to drop a glowing ring at normalized `(x, y)` coordinates, attach either a recorded voice clip or a built-in SFX (`boing`, `giggle`, `bark`, `trumpet`, `pop`, `applause`), and tap rings to edit or remove.
+    - **Peekaboo Reveal**: Toggle switch with live cloud-overlay preview; compiles into rub/tap-to-reveal HTML5 canvas firing `lock_swipe`/`unlock_swipe`.
+  - Wired `PhotoStudioScreen` into `ParentStudioTab`'s **Customize / Make It Fun** flow.
+  - Added widget & HTML verification test `test/photo_studio_test.dart` (23/23 tests passing, `flutter analyze` clean).
