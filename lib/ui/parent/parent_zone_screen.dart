@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
@@ -10,6 +12,7 @@ import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
 import '../../studio/studio_media_services.dart';
+import '../gate/parent_gate_guard.dart';
 import '../studio/parent_studio_tab.dart';
 import 'content_controls_tab.dart';
 import 'family_cloud_screen.dart';
@@ -40,6 +43,7 @@ class ParentZoneScreen extends StatefulWidget {
     this.familyCloudProviderFactory,
     this.onOpenContributorJoin,
     this.entitlementService,
+    this.parentGateGuard,
     this.onEntitlementUpdated,
     this.availableTopics = const <String>{},
   });
@@ -67,6 +71,11 @@ class ParentZoneScreen extends StatefulWidget {
       familyCloudProviderFactory;
   final VoidCallback? onOpenContributorJoin;
   final EntitlementService? entitlementService;
+
+  /// Stands in front of the paywall, Restore and subscription management.
+  /// Without it those entry points stay closed, also in Parent Device Mode,
+  /// where this screen opens with no gate.
+  final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
   final Set<String> availableTopics;
 
@@ -98,13 +107,16 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     widget.onSettingsChanged(updated);
   }
 
-  void _openPaywall() {
+  Future<void> _openPaywall() async {
     final service = widget.entitlementService;
-    if (service == null) return;
-    Navigator.of(context).push<void>(
+    final guard = widget.parentGateGuard;
+    if (service == null || guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PaywallScreen(
           entitlementService: service,
+          parentGateGuard: guard,
           onEntitlementUpdated: (snap) {
             widget.onEntitlementUpdated?.call(snap);
             if (mounted) setState(() {});
@@ -127,8 +139,10 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           isFamilyProResolver: widget.entitlementService != null
               ? () => widget.entitlementService!.hasFamilyPro()
               : null,
-          onOpenPaywall:
-              widget.entitlementService != null ? _openPaywall : null,
+          onOpenPaywall: widget.entitlementService != null &&
+                  widget.parentGateGuard != null
+              ? () => unawaited(_openPaywall())
+              : null,
         ),
       ),
     );
@@ -210,6 +224,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
             suggestionService: widget.suggestionService,
             onSettingsChanged: _applySettings,
             entitlementService: widget.entitlementService,
+            parentGateGuard: widget.parentGateGuard,
             onEntitlementUpdated: (snap) {
               widget.onEntitlementUpdated?.call(snap);
               if (mounted) setState(() {});

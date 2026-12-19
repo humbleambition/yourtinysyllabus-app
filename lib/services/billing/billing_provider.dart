@@ -1,79 +1,260 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'entitlement_models.dart';
+import 'store_billing_adapter.dart';
 
-/// Pluggable billing backend interface (RevenueCat / StoreKit / Play Billing).
-/// Strictly zero PII, zero Advertising IDs, and only invoked behind Parent Gate.
+/// Pluggable billing backend used by the entitlement service.
+/// Strictly zero PII, zero advertising or device IDs, and only invoked
+/// behind the Parent Gate.
+///
+/// [purchasePackage] and [restorePurchases] throw a [BillingException] when a
+/// request does not end in a plan (cancelled, pending, store unreachable).
 abstract class BillingProvider {
   bool get isLiveConfigured;
+  StoreKind get storeKind;
+
+  /// Fires when the store changes the plan by itself (renewal, approval of a
+  /// pending purchase, refund).
+  Stream<void> get entitlementChanges;
+
   Future<List<OfferingPackage>> fetchOfferings();
   Future<EntitlementSnapshot> fetchCurrentEntitlement();
   Future<EntitlementSnapshot> purchasePackage(OfferingPackage package);
   Future<EntitlementSnapshot> restorePurchases();
+
+  /// Shows the store's own in-app subscription sheet; `false` when the store
+  /// has none.
+  Future<bool> showManageSubscriptions();
 }
 
-/// RevenueCat configuration & adapter.
+/// The StoreKit / Google Play Billing wrapper: turns what a
+/// [StoreBillingAdapter] reports into the app's two plans (Core, Family Pro).
 ///
-/// API keys are injected at build time via `--dart-define=RC_IOS_API_KEY=...`
-/// and `--dart-define=RC_ANDROID_API_KEY=...` (never hardcoded in source).
-/// Uses anonymous app user IDs only, with zero IDFA/AD_ID collection for full
-/// COPPA / Apple Kids Category / Google Play Families Policy compliance.
-class RevenueCatBillingProvider implements BillingProvider {
-  const RevenueCatBillingProvider({
-    this.iosApiKey = const String.fromEnvironment('RC_IOS_API_KEY'),
-    this.androidApiKey = const String.fromEnvironment('RC_ANDROID_API_KEY'),
-  });
+/// It knows nothing about either store. The App Store and Google Play
+/// adapters, and the fake one used in tests, all plug in here.
+class StoreBillingProvider implements BillingProvider {
+  StoreBillingProvider({
+    required this.adapter,
+    this.catalog = OfferingPackage.defaultOfferings,
+    this.unknownExpiryLease = const Duration(days: 1),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
-  static const String coreEntitlementId = 'core';
-  static const String familyProEntitlementId = 'family_pro';
+  final StoreBillingAdapter adapter;
+  final List<OfferingPackage> catalog;
 
-  final String iosApiKey;
-  final String androidApiKey;
+  /// Google Play does not tell the app when a paid period ends. Each time it
+  /// confirms a plan the plan is trusted for this long; after that the
+  /// offline grace period counts down from the last confirmation.
+  final Duration unknownExpiryLease;
+  final DateTime Function() _clock;
+  bool _started = false;
 
-  String get activePlatformApiKey {
-    if (Platform.isIOS) return iosApiKey;
-    if (Platform.isAndroid) return androidApiKey;
-    return '';
+  @override
+  bool get isLiveConfigured => adapter.kind != StoreKind.none;
+
+  @override
+  StoreKind get storeKind => adapter.kind;
+
+  @override
+  Stream<void> get entitlementChanges => adapter.changes;
+
+  Future<void> _ensureStarted() async {
+    if (_started) return;
+    _started = true;
+    try {
+      await adapter.start();
+    } catch (_) {
+      _started = false;
+    }
   }
 
-  @override
-  bool get isLiveConfigured => activePlatformApiKey.trim().isNotEmpty;
+  Future<void> _requireStore() async {
+    await _ensureStarted();
+    bool ok;
+    try {
+      ok = await adapter.isAvailable();
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      throw const BillingException(
+        BillingErrorKind.storeUnavailable,
+        code: 'store_unavailable',
+      );
+    }
+  }
 
+  OfferingPackage? _packageFor(String productId) {
+    for (final pkg in catalog) {
+      if (pkg.productId == productId) return pkg;
+    }
+    return null;
+  }
+
+  /// The catalog with the store's own prices and trial lengths. A product the
+  /// store did not confirm is marked not available, so it cannot be sold at
+  /// a guessed price.
   @override
   Future<List<OfferingPackage>> fetchOfferings() async {
-    return OfferingPackage.defaultOfferings;
+    List<StoreProduct> products;
+    try {
+      await _requireStore();
+      products =
+          await adapter.loadProducts(catalog.map((p) => p.productId).toSet());
+    } catch (_) {
+      return [for (final pkg in catalog) pkg.copyWith(available: false)];
+    }
+    final byId = {for (final p in products) p.id: p};
+    return [
+      for (final pkg in catalog)
+        if (byId[pkg.productId] case final product?)
+          pkg.copyWith(
+            priceString: product.priceLabel,
+            freeTrialDays: product.freeTrialDays,
+            available: true,
+          )
+        else
+          pkg.copyWith(available: false),
+    ];
   }
 
   @override
   Future<EntitlementSnapshot> fetchCurrentEntitlement() async {
-    if (!isLiveConfigured) {
-      throw StateError(
-        'RevenueCat API key not configured (pass --dart-define=RC_IOS_API_KEY or RC_ANDROID_API_KEY)',
-      );
-    }
-    // Live StoreKit/Play Billing SDK call attaches here once store keys are
-    // provisioned on App Store Connect & Google Play Console.
-    return EntitlementSnapshot.free();
+    await _requireStore();
+    return _snapshotFrom(await _ask(adapter.currentTransactions));
   }
 
   @override
   Future<EntitlementSnapshot> purchasePackage(OfferingPackage package) async {
-    if (!isLiveConfigured) {
-      throw StateError(
-        'In-app purchases require live RevenueCat store keys in release builds.',
+    if (_packageFor(package.productId) == null) {
+      throw const BillingException(
+        BillingErrorKind.productUnavailable,
+        code: 'unknown_product',
       );
     }
-    return EntitlementSnapshot.free();
+    await _requireStore();
+    final StorePurchaseResult result;
+    try {
+      result = await adapter.purchase(package.productId);
+    } on StoreBillingException catch (e) {
+      throw BillingException(BillingErrorKind.storeUnavailable, code: e.code);
+    } catch (_) {
+      throw const BillingException(BillingErrorKind.failed, code: 'unknown');
+    }
+    switch (result.status) {
+      case StorePurchaseStatus.purchased:
+        final bought = result.transaction;
+        var owned = <StoreTransaction>[];
+        try {
+          owned = await adapter.currentTransactions();
+        } catch (_) {
+          // The purchase itself went through; the receipt is enough.
+        }
+        return _snapshotFrom([
+          for (final t in owned)
+            if (bought == null || t.productId != bought.productId)
+              t
+            else
+              t.copyWith(trialEndsAt: bought.trialEndsAt),
+          if (bought != null &&
+              !owned.any((t) => t.productId == bought.productId))
+            bought,
+        ]);
+      case StorePurchaseStatus.pending:
+        throw const BillingException(BillingErrorKind.pending);
+      case StorePurchaseStatus.cancelled:
+        throw const BillingException(BillingErrorKind.cancelled);
+      case StorePurchaseStatus.unavailable:
+        throw BillingException(
+          BillingErrorKind.storeUnavailable,
+          code: result.errorCode,
+        );
+      case StorePurchaseStatus.failed:
+        final code = result.errorCode;
+        throw BillingException(
+          code == 'product_not_found'
+              ? BillingErrorKind.productUnavailable
+              : BillingErrorKind.failed,
+          code: code,
+        );
+    }
   }
 
   @override
   Future<EntitlementSnapshot> restorePurchases() async {
-    if (!isLiveConfigured) {
-      throw StateError(
-        'Restore Purchases requires live RevenueCat store keys in release builds.',
+    await _requireStore();
+    return _snapshotFrom(await _ask(adapter.restore));
+  }
+
+  @override
+  Future<bool> showManageSubscriptions() async {
+    await _ensureStarted();
+    try {
+      return await adapter.showManageSubscriptions();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<StoreTransaction>> _ask(
+    Future<List<StoreTransaction>> Function() question,
+  ) async {
+    try {
+      return await question();
+    } on StoreBillingException catch (e) {
+      throw BillingException(BillingErrorKind.storeUnavailable, code: e.code);
+    } catch (_) {
+      throw const BillingException(
+        BillingErrorKind.storeUnavailable,
+        code: 'unknown',
       );
     }
-    return EntitlementSnapshot.free();
+  }
+
+  /// The best plan among what the store reports. Unknown products, pending
+  /// purchases and periods that have already ended unlock nothing.
+  EntitlementSnapshot _snapshotFrom(List<StoreTransaction> transactions) {
+    final now = _clock();
+    StoreTransaction? best;
+    OfferingPackage? bestPackage;
+    StoreTransaction? pending;
+
+    for (final t in transactions) {
+      final pkg = _packageFor(t.productId);
+      if (pkg == null) continue;
+      if (t.state == StoreTransactionState.pending) {
+        pending ??= t;
+        continue;
+      }
+      final exp = t.expiresAt;
+      if (exp != null && now.isAfter(exp)) continue;
+      final better = best == null ||
+          pkg.tier.index > bestPackage!.tier.index ||
+          (pkg.tier == bestPackage.tier &&
+              (exp ?? now).isAfter(best.expiresAt ?? now));
+      if (better) {
+        best = t;
+        bestPackage = pkg;
+      }
+    }
+
+    if (best == null || bestPackage == null) {
+      return EntitlementSnapshot(
+        tier: SubscriptionTier.free,
+        lastVerifiedAt: now,
+        pendingProductId: pending?.productId,
+        pendingSince: pending?.purchasedAt,
+      );
+    }
+    return EntitlementSnapshot(
+      tier: bestPackage.tier,
+      productId: best.productId,
+      expiresAt: best.expiresAt ?? now.add(unknownExpiryLease),
+      trialEndsAt: best.trialEndsAt,
+      lastVerifiedAt: now,
+    );
   }
 }
 
@@ -90,8 +271,17 @@ class MockBillingProvider implements BillingProvider {
   EntitlementSnapshot? restorableEntitlement;
   bool simulateOffline;
 
+  /// When set, the next purchase ends this way instead of succeeding.
+  BillingException? nextPurchaseError;
+
   @override
   bool get isLiveConfigured => true;
+
+  @override
+  StoreKind get storeKind => StoreKind.fake;
+
+  @override
+  Stream<void> get entitlementChanges => const Stream<void>.empty();
 
   void _checkOnline() {
     if (simulateOffline) {
@@ -113,6 +303,11 @@ class MockBillingProvider implements BillingProvider {
   @override
   Future<EntitlementSnapshot> purchasePackage(OfferingPackage package) async {
     _checkOnline();
+    final scripted = nextPurchaseError;
+    if (scripted != null) {
+      nextPurchaseError = null;
+      throw scripted;
+    }
     final now = DateTime.now();
     final duration = package.period == BillingPeriod.annual
         ? const Duration(days: 365)
@@ -135,4 +330,7 @@ class MockBillingProvider implements BillingProvider {
     }
     return _current;
   }
+
+  @override
+  Future<bool> showManageSubscriptions() async => false;
 }
