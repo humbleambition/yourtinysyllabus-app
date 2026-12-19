@@ -6,29 +6,138 @@
   <title>Drag the Star</title>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", Roboto, sans-serif; }
     body {
       background: linear-gradient(180deg, #0F172A 0%, #1E1B4B 60%, #312E81 100%);
       color: #F8FAFC; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
       padding: 36px 18px 40px;
     }
     .badge { background: rgba(255,255,255,0.14); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 15px; }
-    h1 { font-size: 26px; text-align: center; margin: 8px 0; }
+    h1 { font-size: 25px; text-align: center; margin: 8px 0; line-height: 1.5; }
+    ruby { ruby-position: over; }
+    .k-token {
+      display: inline-block; padding: 2px 5px; margin: 0 1px; border-radius: 8px;
+      transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+    }
+    .k-token.is-active {
+      background: #FACC15; color: #0F172A; transform: scale(1.08);
+      box-shadow: 0 4px 12px rgba(250,204,21,0.35);
+    }
+    .k-token.is-active .zhuyin { color: #1E1B4B; }
+    .k-token.is-spoken { background: rgba(250,204,21,0.18); }
+    rt.zhuyin { font-size: 11px; color: #E2E8F0; font-weight: 700; }
+    body.hide-zhuyin .zhuyin { display: none; }
     #stage {
       width: 100%; max-width: 340px; height: 380px; border-radius: 28px;
       background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.2);
       touch-action: none;
     }
-    .status { font-size: 20px; font-weight: 700; min-height: 28px; color: #FDE047; }
+    .status { font-size: 20px; font-weight: 700; min-height: 28px; color: #FDE047; text-align: center; }
   </style>
 </head>
 <body>
-  <div class="badge">Fine Motor · Drag &amp; Swipe Lock</div>
-  <h1>Drag the Star to the Moon!</h1>
+  <div id="badge" class="badge">Fine Motor · Drag &amp; Swipe Lock</div>
+  <h1 id="headline">Drag the Star to the Moon!</h1>
   <canvas id="stage" width="340" height="380"></canvas>
   <div id="status" class="status">Swipe locks while dragging</div>
 
   <script type="module">
+    const params = new URLSearchParams(window.location.search);
+    const rawLang = params.get('lang') || 'en';
+    const lang = (rawLang === 'zh-TW' || rawLang === 'es') ? rawLang : 'en';
+    if (params.get('zhuyin') === '0') {
+      document.body.classList.add('hide-zhuyin');
+    }
+    document.documentElement.lang = lang;
+
+    const COPY = {
+      en: {
+        badge: 'Fine Motor · Drag & Swipe Lock',
+        idle: 'Swipe locks while dragging',
+        locked: 'Feed swipe locked...',
+        win: 'You did it! Swipe unlocked!',
+        miss: 'Keep dragging to the moon!',
+        promptVoice: 'star_moon_prompt_en',
+        completeVoice: 'star_moon_complete_en',
+        tokens: [
+          { text: 'Drag' }, { text: 'the' }, { text: 'Star' },
+          { text: 'to' }, { text: 'the' }, { text: 'Moon!' }
+        ],
+      },
+      'zh-TW': {
+        badge: '小肌肉練習 · 拖曳鎖定滑動',
+        idle: '拖曳星星時會鎖定翻頁',
+        locked: '正在拖曳，已鎖定翻頁…',
+        win: '太棒了！你到達月亮了！',
+        miss: '繼續把星星拖到月亮那裡！',
+        promptVoice: 'star_moon_prompt_zh-TW',
+        completeVoice: 'star_moon_complete_zh-TW',
+        tokens: [
+          { text: '把', zy: 'ㄅㄚˇ' },
+          { text: '星', zy: 'ㄒㄧㄥ' },
+          { text: '星', zy: 'ㄒㄧㄥ' },
+          { text: '拖', zy: 'ㄊㄨㄛ' },
+          { text: '到', zy: 'ㄉㄠˋ' },
+          { text: '月', zy: 'ㄩㄝˋ' },
+          { text: '亮', zy: 'ㄌㄧㄤˋ' },
+          { text: '旁', zy: 'ㄆㄤˊ' },
+          { text: '邊', zy: 'ㄅㄧㄢ' },
+        ],
+      },
+      es: {
+        badge: 'Motricidad Fina · Arrastra',
+        idle: 'El deslizamiento se bloquea al arrastrar',
+        locked: 'Deslizamiento bloqueado...',
+        win: '¡Muy bien! ¡Desbloqueado!',
+        miss: '¡Sigue arrastrando hasta la luna!',
+        promptVoice: 'star_moon_prompt_es',
+        completeVoice: 'star_moon_complete_es',
+        tokens: [
+          { text: '¡Arrastra' }, { text: 'la' }, { text: 'estrella' },
+          { text: 'a' }, { text: 'la' }, { text: 'luna!' }
+        ],
+      },
+    };
+
+    const activeCopy = COPY[lang];
+    document.getElementById('badge').textContent = activeCopy.badge;
+    const headlineEl = document.getElementById('headline');
+    const status = document.getElementById('status');
+    status.textContent = activeCopy.idle;
+
+    function buildHeadlineTokens() {
+      headlineEl.textContent = '';
+      activeCopy.tokens.forEach((tok, idx) => {
+        if (lang === 'zh-TW') {
+          const ruby = document.createElement('ruby');
+          ruby.className = 'k-token';
+          ruby.dataset.idx = String(idx);
+          ruby.appendChild(document.createTextNode(tok.text));
+          const rt = document.createElement('rt');
+          rt.className = 'zhuyin';
+          rt.textContent = tok.zy || '';
+          ruby.appendChild(rt);
+          headlineEl.appendChild(ruby);
+        } else {
+          const span = document.createElement('span');
+          span.className = 'k-token';
+          span.dataset.idx = String(idx);
+          span.textContent = tok.text;
+          headlineEl.appendChild(span);
+          if (idx < activeCopy.tokens.length - 1) {
+            headlineEl.appendChild(document.createTextNode(' '));
+          }
+        }
+      });
+      if (lang === 'zh-TW') {
+        headlineEl.appendChild(document.createTextNode('！'));
+      }
+    }
+    buildHeadlineTokens();
+
+    let karaokeFallbackTimer = null;
+    let nativeKaraokeSeen = false;
+
     function send(type, payload = {}) {
       const msg = JSON.stringify({ type, ...payload });
       if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
@@ -36,9 +145,66 @@
       }
     }
 
+    function clearKaraoke() {
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      document.querySelectorAll('#headline .k-token').forEach((el) => {
+        el.classList.remove('is-active', 'is-spoken');
+      });
+    }
+
+    function applyKaraokeIndex(idx, isDone) {
+      const tokens = document.querySelectorAll('#headline .k-token');
+      if (isDone) {
+        clearKaraoke();
+        return;
+      }
+      tokens.forEach((el, i) => {
+        el.classList.toggle('is-active', i === idx);
+        el.classList.toggle('is-spoken', i < idx);
+      });
+    }
+
+    function startLocalKaraokeFallback() {
+      clearKaraoke();
+      nativeKaraokeSeen = false;
+      const tokens = document.querySelectorAll('#headline .k-token');
+      if (tokens.length === 0) return;
+      let step = 0;
+      applyKaraokeIndex(0, false);
+      karaokeFallbackTimer = setInterval(() => {
+        if (nativeKaraokeSeen) {
+          clearInterval(karaokeFallbackTimer);
+          karaokeFallbackTimer = null;
+          return;
+        }
+        step++;
+        if (step >= tokens.length) {
+          clearKaraoke();
+        } else {
+          applyKaraokeIndex(step, false);
+        }
+      }, 380);
+    }
+
+    window.ytsOnKaraokeProgress = (detail) => {
+      if (!detail) return;
+      nativeKaraokeSeen = true;
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      if (detail.voiceId === activeCopy.promptVoice) {
+        applyKaraokeIndex(detail.tokenIndex, !!detail.isDone);
+      } else if (detail.isDone) {
+        clearKaraoke();
+      }
+    };
+
     const canvas = document.getElementById('stage');
     const ctx = canvas.getContext('2d');
-    const status = document.getElementById('status');
 
     const moon = { x: 255, y: 95, r: 46 };
     const star = { x: 90, y: 290, r: 38 };
@@ -93,12 +259,13 @@
     }
 
     canvas.addEventListener('pointerdown', (evt) => {
+      send('interaction');
       const p = toCanvasCoords(evt);
       const dist = Math.hypot(p.x - star.x, p.y - star.y);
       if (dist <= star.r + 18) {
         dragging = true;
         canvas.setPointerCapture(evt.pointerId);
-        status.textContent = 'Feed swipe locked...';
+        status.textContent = activeCopy.locked;
         send('lock_swipe');
         draw();
       }
@@ -121,11 +288,11 @@
         completed = true;
         star.x = moon.x;
         star.y = moon.y;
-        status.textContent = 'You did it! Swipe unlocked!';
-        send('play_voice', { id: 'star_moon_complete' });
+        status.textContent = activeCopy.win;
+        send('play_voice', { id: activeCopy.completeVoice });
         send('complete', { cardId: 'card_drag_star' });
       } else {
-        status.textContent = 'Keep dragging to the moon!';
+        status.textContent = activeCopy.miss;
         send('wrong_try', { reason: 'missed_target' });
       }
       draw();
@@ -134,16 +301,27 @@
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
 
-    window.ytsOnActive = () => { draw(); };
-    window.ytsOnInactive = () => {
+    function pauseCard() {
+      clearKaraoke();
       if (dragging) {
         dragging = false;
         send('unlock_swipe');
       }
+    }
+
+    window.ytsOnActive = () => {
+      draw();
+      startLocalKaraokeFallback();
+      send('play_voice', { id: activeCopy.promptVoice });
     };
+    window.ytsOnInactive = pauseCard;
+    window.addEventListener('yts:pause', pauseCard);
+    window.addEventListener('yts:idle', (e) => {
+      if (e && e.detail && e.detail.state === 'asleep') pauseCard();
+    });
 
     draw();
-    send('ready', { cardId: 'card_drag_star', lang: 'en' });
+    send('ready', { cardId: 'card_drag_star', lang });
   </script>
 </body>
 </html>

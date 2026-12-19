@@ -74,5 +74,39 @@ void main() {
       final badRes = await badReq.close();
       expect(badRes.statusCode, isNot(HttpStatus.ok));
     });
+
+    test('sets strict offline Content-Security-Policy and X-Content-Type-Options on HTML cards', () async {
+      final tempDir = await Directory.systemTemp.createTemp('yts_csp_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final cardDir = Directory('${tempDir.path}/card_csp');
+      await cardDir.create(recursive: true);
+      await File('${cardDir.path}/index.html').writeAsString('<h1>CSP Test</h1>');
+
+      final server = LocalCardServer(localBuckets: {'library_bank': tempDir});
+      await server.start();
+      addTearDown(server.stop);
+
+      final client = HttpClient();
+      addTearDown(client.close);
+
+      final req = await client.getUrl(
+        server.urlForLocalCard('library_bank', 'card_csp'),
+      );
+      final res = await req.close();
+      await res.drain<void>();
+
+      expect(res.statusCode, HttpStatus.ok);
+      final csp = res.headers.value('content-security-policy');
+      expect(csp, isNotNull);
+      expect(csp, contains("default-src 'self'"));
+      expect(csp, contains("frame-src 'none'"));
+      expect(csp, contains("object-src 'none'"));
+      expect(res.headers.value('x-content-type-options'), 'nosniff');
+    });
   });
 }

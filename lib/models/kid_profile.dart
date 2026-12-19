@@ -46,6 +46,10 @@ class KidProfile {
     this.hiddenCardIds = const <String>{},
     this.hiddenCardLanguages = const <String, Set<String>>{},
     this.recentlySeen = const <SeenCardRecord>[],
+    this.seriesProgress = const <String, int>{},
+    this.seenLadderRungs = const <String>{},
+    this.librarySeenOrder = const <String, int>{},
+    this.exposureCounts = const <String, int>{},
   });
 
   static const int maxRecentlySeen = 30;
@@ -57,6 +61,7 @@ class KidProfile {
     'motor_skills',
     'nature',
     'music',
+    'safety',
   };
 
   final String id;
@@ -81,6 +86,26 @@ class KidProfile {
 
   /// Last 30 seen cards, newest first.
   final List<SeenCardRecord> recentlySeen;
+
+  /// Per-series progress (`series_id -> lastCompletedSeriesIndex`, 1-based; 0 = start at 1).
+  final Map<String, int> seriesProgress;
+
+  /// Ladder rung ids this child has completed (reached the key moment).
+  /// Kept on-device only and never trimmed, unlike [recentlySeen], because the
+  /// engine needs it to unlock the next rung (T-LADDER-1 / T-SEEN-1).
+  final Set<String> seenLadderRungs;
+
+  /// When this child last saw each library card, as a running number
+  /// (`cardId -> turn`, higher = more recent). Unlike [recentlySeen] it is not
+  /// trimmed to 30, so the feed can walk the whole library in order before a
+  /// card comes round again. On-device only.
+  final Map<String, int> librarySeenOrder;
+
+  /// How many library cards of one template this child has finished at one
+  /// age (key from `GraduationPolicy.exposureKeyFor`). Read by the repeat cap
+  /// (content G-GRAD-1). On-device only; Parent Studio and Family cards are
+  /// never counted.
+  final Map<String, int> exposureCounts;
 
   /// Automatically computes the child's current age in whole years as of [now].
   int ageInYears([DateTime? now]) {
@@ -130,6 +155,50 @@ class KidProfile {
     return copyWith(recentlySeen: trimmed);
   }
 
+  KidProfile recordLadderRungSeen(String rungId) {
+    final clean = rungId.trim();
+    if (clean.isEmpty || seenLadderRungs.contains(clean)) return this;
+    return copyWith(seenLadderRungs: {...seenLadderRungs, clean});
+  }
+
+  /// Marks a library card as the most recently seen one (see
+  /// [librarySeenOrder]).
+  KidProfile recordLibraryCardSeen(String cardId) {
+    if (cardId.isEmpty) return this;
+    var latest = 0;
+    for (final turn in librarySeenOrder.values) {
+      if (turn > latest) latest = turn;
+    }
+    return copyWith(librarySeenOrder: {...librarySeenOrder, cardId: latest + 1});
+  }
+
+  /// Adds one finished card to [exposureCounts] under [exposureKey].
+  KidProfile recordExposure(String exposureKey) {
+    if (exposureKey.isEmpty) return this;
+    return copyWith(exposureCounts: {
+      ...exposureCounts,
+      exposureKey: (exposureCounts[exposureKey] ?? 0) + 1,
+    });
+  }
+
+  KidProfile recordSeriesProgress(
+    String seriesId,
+    int seriesIndex, {
+    int? seriesTotal,
+  }) {
+    if (seriesId.trim().isEmpty || seriesIndex <= 0) return this;
+    final next = Map<String, int>.from(seriesProgress);
+    if (seriesTotal != null && seriesIndex >= seriesTotal) {
+      next[seriesId] = 0;
+    } else {
+      final current = next[seriesId] ?? 0;
+      if (seriesIndex > current) {
+        next[seriesId] = seriesIndex;
+      }
+    }
+    return copyWith(seriesProgress: next);
+  }
+
   KidProfile hideCard(String cardId) {
     return copyWith(hiddenCardIds: {...hiddenCardIds, cardId});
   }
@@ -176,6 +245,10 @@ class KidProfile {
     Set<String>? hiddenCardIds,
     Map<String, Set<String>>? hiddenCardLanguages,
     List<SeenCardRecord>? recentlySeen,
+    Map<String, int>? seriesProgress,
+    Set<String>? seenLadderRungs,
+    Map<String, int>? librarySeenOrder,
+    Map<String, int>? exposureCounts,
   }) {
     return KidProfile(
       id: id ?? this.id,
@@ -188,6 +261,10 @@ class KidProfile {
       hiddenCardIds: hiddenCardIds ?? this.hiddenCardIds,
       hiddenCardLanguages: hiddenCardLanguages ?? this.hiddenCardLanguages,
       recentlySeen: recentlySeen ?? this.recentlySeen,
+      seriesProgress: seriesProgress ?? this.seriesProgress,
+      seenLadderRungs: seenLadderRungs ?? this.seenLadderRungs,
+      librarySeenOrder: librarySeenOrder ?? this.librarySeenOrder,
+      exposureCounts: exposureCounts ?? this.exposureCounts,
     );
   }
 
@@ -204,6 +281,10 @@ class KidProfile {
           for (final e in hiddenCardLanguages.entries) e.key: e.value.toList(),
         },
         'recentlySeen': recentlySeen.map((r) => r.toJson()).toList(),
+        'seriesProgress': seriesProgress,
+        'seenLadderRungs': seenLadderRungs.toList(),
+        if (librarySeenOrder.isNotEmpty) 'librarySeenOrder': librarySeenOrder,
+        if (exposureCounts.isNotEmpty) 'exposureCounts': exposureCounts,
       };
 
   factory KidProfile.fromJson(Map<String, dynamic> json) {
@@ -228,6 +309,17 @@ class KidProfile {
         : defaultTopics;
 
     final rawSeen = (json['recentlySeen'] as List?) ?? const [];
+    final rawSeries = (json['seriesProgress'] as Map?) ?? const {};
+    final seriesProgress = <String, int>{
+      for (final e in rawSeries.entries)
+        e.key.toString(): (e.value as num?)?.toInt() ?? 0,
+    };
+
+    Map<String, int> intMap(Object? raw) => {
+          if (raw is Map)
+            for (final e in raw.entries)
+              if (e.value is num) e.key.toString(): (e.value as num).toInt(),
+        };
 
     return KidProfile(
       id: (json['id'] ?? 'kid_1').toString(),
@@ -246,6 +338,12 @@ class KidProfile {
           .whereType<Map<String, dynamic>>()
           .map(SeenCardRecord.fromJson)
           .toList(),
+      seriesProgress: seriesProgress,
+      seenLadderRungs: ((json['seenLadderRungs'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toSet(),
+      librarySeenOrder: intMap(json['librarySeenOrder']),
+      exposureCounts: intMap(json['exposureCounts']),
     );
   }
 }

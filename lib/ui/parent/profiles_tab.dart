@@ -20,111 +20,14 @@ class ProfilesTab extends StatelessWidget {
     BuildContext context, {
     KidProfile? existing,
   }) async {
-    final nameController = TextEditingController(text: existing?.name ?? '');
-    var avatar = existing?.avatar ?? '🦊';
-    var birthday =
-        existing?.birthday ?? DateTime(DateTime.now().year - 4, 6, 15);
-
     final saved = await showDialog<KidProfile>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final preview = KidProfile(
-              id: existing?.id ?? 'preview',
-              name: nameController.text.isEmpty ? 'Child' : nameController.text,
-              avatar: avatar,
-              birthday: birthday,
-            );
-            return AlertDialog(
-              title: Text(existing == null ? 'Add Kid Profile' : 'Edit Profile'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _avatars.map((emoji) {
-                        final selected = emoji == avatar;
-                        return ChoiceChip(
-                          label: Text(emoji, style: const TextStyle(fontSize: 22)),
-                          selected: selected,
-                          onSelected: (_) => setDialogState(() => avatar = emoji),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: nameController,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: const InputDecoration(
-                        labelText: 'First name or nickname',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.cake_rounded),
-                      title: const Text('Birthday'),
-                      subtitle: Text(
-                        '${birthday.year}-${birthday.month.toString().padLeft(2, '0')}-${birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()} (${preview.ageBand()})',
-                      ),
-                      trailing: TextButton(
-                        onPressed: () async {
-                          final now = DateTime.now();
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: birthday,
-                            firstDate: DateTime(now.year - 10, 1, 1),
-                            lastDate: now,
-                          );
-                          if (picked != null) {
-                            setDialogState(() => birthday = picked);
-                          }
-                        },
-                        child: const Text('Change'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    final name = nameController.text.trim().isEmpty
-                        ? 'Little Explorer'
-                        : nameController.text.trim();
-                    final result = existing != null
-                        ? existing.copyWith(
-                            name: name,
-                            avatar: avatar,
-                            birthday: birthday,
-                          )
-                        : KidProfile(
-                            id: 'kid_${DateTime.now().millisecondsSinceEpoch}',
-                            name: name,
-                            avatar: avatar,
-                            birthday: birthday,
-                          );
-                    Navigator.of(ctx).pop(result);
-                  },
-                  child: const Text('Save'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _ProfileEditorDialog(
+        existing: existing,
+        avatars: _avatars,
+      ),
     );
 
-    nameController.dispose();
     if (saved == null) return;
 
     if (existing == null) {
@@ -201,6 +104,138 @@ class ProfilesTab extends StatelessWidget {
           onPressed: () => _openProfileEditor(context),
           icon: const Icon(Icons.person_add_alt_1_rounded),
           label: const Text('Add Another Child'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Modal dialog for adding or editing a child profile.
+///
+/// Owns its [TextEditingController] so disposal waits until the dialog route
+/// finishes animating out.
+class _ProfileEditorDialog extends StatefulWidget {
+  const _ProfileEditorDialog({
+    required this.existing,
+    required this.avatars,
+  });
+
+  final KidProfile? existing;
+  final List<String> avatars;
+
+  @override
+  State<_ProfileEditorDialog> createState() => _ProfileEditorDialogState();
+}
+
+class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
+  late final TextEditingController _nameController;
+  late String _avatar;
+  late DateTime _birthday;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.existing?.name ?? '');
+    _avatar = widget.existing?.avatar ?? '🦊';
+    _birthday =
+        widget.existing?.birthday ?? DateTime(DateTime.now().year - 4, 6, 15);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    final preview = KidProfile(
+      id: existing?.id ?? 'preview',
+      name: _nameController.text.isEmpty ? 'Child' : _nameController.text,
+      avatar: _avatar,
+      birthday: _birthday,
+    );
+    return AlertDialog(
+      title: Text(existing == null ? 'Add Kid Profile' : 'Edit Profile'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: widget.avatars.map((emoji) {
+                final selected = emoji == _avatar;
+                return ChoiceChip(
+                  label: Text(emoji, style: const TextStyle(fontSize: 22)),
+                  selected: selected,
+                  onSelected: (_) => setState(() => _avatar = emoji),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _nameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'First name or nickname',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.cake_rounded),
+              title: const Text('Birthday'),
+              subtitle: Text(
+                '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()} (${preview.ageBand()})',
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _birthday,
+                    firstDate: DateTime(now.year - 10, 1, 1),
+                    lastDate: now,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _birthday = picked);
+                  }
+                },
+                child: const Text('Change'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameController.text.trim().isEmpty
+                ? 'Little Explorer'
+                : _nameController.text.trim();
+            final result = existing != null
+                ? existing.copyWith(
+                    name: name,
+                    avatar: _avatar,
+                    birthday: _birthday,
+                  )
+                : KidProfile(
+                    id: 'kid_${DateTime.now().millisecondsSinceEpoch}',
+                    name: name,
+                    avatar: _avatar,
+                    birthday: _birthday,
+                  );
+            Navigator.of(context).pop(result);
+          },
+          child: const Text('Save'),
         ),
       ],
     );

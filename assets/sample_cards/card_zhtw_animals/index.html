@@ -13,8 +13,20 @@
       padding: 40px 24px 48px; color: #831843;
     }
     .badge { background: rgba(255,255,255,0.85); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; }
-    h1 { font-size: 30px; text-align: center; margin: 10px 0; }
-    .zhuyin { display: block; font-size: 15px; color: #9D174D; letter-spacing: 2px; margin-top: 4px; }
+    h1 { font-size: 30px; text-align: center; margin: 10px 0; line-height: 1.65; }
+    ruby { ruby-position: over; }
+    .k-token {
+      display: inline-block; padding: 2px 4px; margin: 0 1px; border-radius: 10px;
+      transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+    }
+    .k-token.is-active {
+      background: #BE185D; color: #FFFFFF; transform: scale(1.1);
+      box-shadow: 0 4px 12px rgba(190,24,93,0.28);
+    }
+    .k-token.is-active .zhuyin { color: #FCE7F3; }
+    .k-token.is-spoken { background: rgba(190,24,93,0.12); }
+    .zhuyin { display: block; font-size: 13px; color: #9D174D; letter-spacing: 1px; margin-top: 2px; font-weight: 700; }
+    rt.zhuyin { display: revert; font-size: 12px; }
     body.hide-zhuyin .zhuyin { display: none; }
     .choices { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 320px; }
     .card-btn {
@@ -26,14 +38,16 @@
     .card-btn.win { background: #DCFCE7; border-color: #22C55E; }
     .emoji { font-size: 46px; }
     .label { font-size: 26px; font-weight: 800; text-align: left; }
-    .status { font-size: 22px; font-weight: 800; min-height: 30px; color: #15803D; }
+    .status { font-size: 22px; font-weight: 800; min-height: 30px; color: #15803D; text-align: center; }
     .hint { font-size: 14px; opacity: 0.75; }
   </style>
 </head>
 <body>
   <div class="badge">動物 · 臺灣華語</div>
   <div>
-    <h1>哪一隻是貓咪？<span class="zhuyin">ㄋㄚˇ ㄧ ㄓ ㄕˋ ㄇㄠ ㄇㄧ</span></h1>
+    <h1 id="headline">
+      <ruby class="k-token" data-idx="0">哪<rt class="zhuyin">ㄋㄚˇ</rt></ruby><ruby class="k-token" data-idx="1">一<rt class="zhuyin">ㄧ</rt></ruby><ruby class="k-token" data-idx="2">隻<rt class="zhuyin">ㄓ</rt></ruby><ruby class="k-token" data-idx="3">是<rt class="zhuyin">ㄕˋ</rt></ruby><ruby class="k-token" data-idx="4">貓<rt class="zhuyin">ㄇㄠ</rt></ruby><ruby class="k-token" data-idx="5">咪<rt class="zhuyin">ㄇㄧ</rt></ruby>？
+    </h1>
     <div id="status" class="status"></div>
   </div>
   <div class="choices">
@@ -58,6 +72,9 @@
       document.body.classList.add('hide-zhuyin');
     }
 
+    let karaokeFallbackTimer = null;
+    let nativeKaraokeSeen = false;
+
     function send(type, payload = {}) {
       const msg = JSON.stringify({ type, ...payload });
       if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
@@ -65,9 +82,68 @@
       }
     }
 
+    function clearKaraoke() {
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      document.querySelectorAll('#headline .k-token').forEach((el) => {
+        el.classList.remove('is-active', 'is-spoken');
+      });
+    }
+
+    function applyKaraokeIndex(idx, isDone) {
+      const tokens = document.querySelectorAll('#headline .k-token');
+      if (isDone) {
+        clearKaraoke();
+        return;
+      }
+      tokens.forEach((el, i) => {
+        el.classList.toggle('is-active', i === idx);
+        el.classList.toggle('is-spoken', i < idx);
+      });
+    }
+
+    function startLocalKaraokeFallback() {
+      clearKaraoke();
+      nativeKaraokeSeen = false;
+      const tokens = document.querySelectorAll('#headline .k-token');
+      if (tokens.length === 0) return;
+      let step = 0;
+      applyKaraokeIndex(0, false);
+      karaokeFallbackTimer = setInterval(() => {
+        if (nativeKaraokeSeen) {
+          clearInterval(karaokeFallbackTimer);
+          karaokeFallbackTimer = null;
+          return;
+        }
+        step++;
+        if (step >= tokens.length) {
+          clearKaraoke();
+        } else {
+          applyKaraokeIndex(step, false);
+        }
+      }, 360);
+    }
+
+    window.ytsOnKaraokeProgress = (detail) => {
+      if (!detail) return;
+      nativeKaraokeSeen = true;
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      if (detail.voiceId === 'zhtw_cat_prompt') {
+        applyKaraokeIndex(detail.tokenIndex, !!detail.isDone);
+      } else if (detail.isDone) {
+        clearKaraoke();
+      }
+    };
+
     const status = document.getElementById('status');
     document.querySelectorAll('.card-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        send('interaction');
         if (btn.dataset.animal === 'cat') {
           btn.classList.add('win');
           status.textContent = '答對了！是貓咪！';
@@ -80,8 +156,15 @@
       });
     });
 
-    window.ytsOnActive = () => { send('play_voice', { id: 'zhtw_cat_prompt' }); };
-    window.ytsOnInactive = () => {};
+    window.ytsOnActive = () => {
+      startLocalKaraokeFallback();
+      send('play_voice', { id: 'zhtw_cat_prompt' });
+    };
+    window.ytsOnInactive = clearKaraoke;
+    window.addEventListener('yts:pause', clearKaraoke);
+    window.addEventListener('yts:idle', (e) => {
+      if (e && e.detail && e.detail.state === 'asleep') clearKaraoke();
+    });
     send('ready', { cardId: 'card_zhtw_animals', lang: 'zh-TW' });
   </script>
 </body>

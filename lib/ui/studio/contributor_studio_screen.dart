@@ -308,9 +308,11 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Every card you create pushes straight to the family folder — no gatekeeper needed.',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF334155)),
+                  Text(
+                    widget.settings.familyCloudConfig.childFolders.isNotEmpty
+                        ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.values.first.folderName} (${widget.settings.familyCloudConfig.childFolders.values.first.provider.displayName} · Invite-Only).'
+                        : 'Every card you create pushes straight to the family folder — zero server middleman.',
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
                   ),
                   if (_recipientProfiles.isNotEmpty) ...[
                     const SizedBox(height: 10),

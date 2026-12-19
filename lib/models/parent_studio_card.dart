@@ -1,5 +1,7 @@
 import 'learning_card.dart';
 
+export 'learning_card.dart' show FamilyCardApprovalStatus;
+
 enum StudioCardType {
   photo,
   video,
@@ -295,6 +297,12 @@ class ParentStudioCardManifest {
     this.videoTrim,
     this.sizeBytes = 0,
     this.minAppVersion = '1.0.0',
+    this.approvalStatus = FamilyCardApprovalStatus.approved,
+    this.receivedAt,
+    this.playedCount = 0,
+    this.uploadedByContributor = false,
+    this.contributorName,
+    this.sourceFolderId,
   });
 
   static const String allKidsRecipient = 'all';
@@ -316,6 +324,12 @@ class ParentStudioCardManifest {
   final VideoTrimConfig? videoTrim;
   final int sizeBytes;
   final String minAppVersion;
+  final FamilyCardApprovalStatus approvalStatus;
+  final DateTime? receivedAt;
+  final int playedCount;
+  final bool uploadedByContributor;
+  final String? contributorName;
+  final String? sourceFolderId;
 
   bool get isForAllKids => recipientProfileIds.contains(allKidsRecipient);
 
@@ -341,6 +355,12 @@ class ParentStudioCardManifest {
     VideoTrimConfig? videoTrim,
     int? sizeBytes,
     String? minAppVersion,
+    FamilyCardApprovalStatus? approvalStatus,
+    DateTime? receivedAt,
+    int? playedCount,
+    bool? uploadedByContributor,
+    String? contributorName,
+    String? sourceFolderId,
   }) {
     return ParentStudioCardManifest(
       id: id ?? this.id,
@@ -359,6 +379,13 @@ class ParentStudioCardManifest {
       videoTrim: videoTrim ?? this.videoTrim,
       sizeBytes: sizeBytes ?? this.sizeBytes,
       minAppVersion: minAppVersion ?? this.minAppVersion,
+      approvalStatus: approvalStatus ?? this.approvalStatus,
+      receivedAt: receivedAt ?? this.receivedAt,
+      playedCount: playedCount ?? this.playedCount,
+      uploadedByContributor:
+          uploadedByContributor ?? this.uploadedByContributor,
+      contributorName: contributorName ?? this.contributorName,
+      sourceFolderId: sourceFolderId ?? this.sourceFolderId,
     );
   }
 
@@ -376,6 +403,9 @@ class ParentStudioCardManifest {
       source: CardSourceBucket.parentStudio,
       minAppVersion: minAppVersion,
       recipientProfileIds: List<String>.from(recipientProfileIds),
+      familyApprovalStatus: approvalStatus,
+      receivedAt: receivedAt ?? createdAt,
+      playedCount: playedCount,
     );
   }
 
@@ -396,6 +426,15 @@ class ParentStudioCardManifest {
         'video_trim': videoTrim?.toJson(),
         'size_bytes': sizeBytes,
         'min_app_version': minAppVersion,
+        'approval_status': approvalStatus.name,
+        if (receivedAt != null)
+          'received_at': receivedAt!.toUtc().toIso8601String(),
+        'played_count': playedCount,
+        'uploaded_by_contributor': uploadedByContributor,
+        if (contributorName != null && contributorName!.isNotEmpty)
+          'contributor_name': contributorName,
+        if (sourceFolderId != null && sourceFolderId!.isNotEmpty)
+          'source_folder_id': sourceFolderId,
       };
 
   factory ParentStudioCardManifest.fromJson(Map<String, dynamic> json) {
@@ -410,6 +449,16 @@ class ParentStudioCardManifest {
 
     final rawHotspots = (json['hotspots'] as List?) ?? const [];
     final rawStickers = (json['stickers'] as List?) ?? const [];
+    final FamilyCardApprovalStatus approvalStatus;
+    if (json.containsKey('approval_status')) {
+      final rawApproval = json['approval_status']?.toString().trim() ?? '';
+      approvalStatus = FamilyCardApprovalStatus.values.firstWhere(
+        (e) => e.name == rawApproval,
+        orElse: () => FamilyCardApprovalStatus.pendingReview,
+      );
+    } else {
+      approvalStatus = FamilyCardApprovalStatus.approved;
+    }
 
     return ParentStudioCardManifest(
       id: (json['id'] ?? '').toString(),
@@ -442,6 +491,15 @@ class ParentStudioCardManifest {
           : null,
       sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       minAppVersion: (json['min_app_version'] ?? '1.0.0').toString(),
+      approvalStatus: approvalStatus,
+      receivedAt: json['received_at'] != null
+          ? DateTime.tryParse(json['received_at'].toString())
+          : null,
+      playedCount: (json['played_count'] as num?)?.toInt() ?? 0,
+      uploadedByContributor:
+          (json['uploaded_by_contributor'] as bool?) ?? false,
+      contributorName: json['contributor_name']?.toString(),
+      sourceFolderId: json['source_folder_id']?.toString(),
     );
   }
 }

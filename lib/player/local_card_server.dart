@@ -86,10 +86,29 @@ class LocalCardServer {
     }
   }
 
+  static const String _cardCspPolicy =
+      "default-src 'self' 'unsafe-inline' data: blob:; "
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; "
+      "style-src 'self' 'unsafe-inline' data: blob:; "
+      "img-src 'self' data: blob:; "
+      "media-src 'self' data: blob:; "
+      "font-src 'self' data: blob:; "
+      "connect-src 'self' data: blob:; "
+      "frame-src 'none'; "
+      "object-src 'none'; "
+      "base-uri 'self'; "
+      "form-action 'none';";
+
+  static bool _isHtmlPath(String filePath) {
+    final ext = p.extension(filePath).toLowerCase();
+    return ext == '.html' || ext == '.htm';
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     final res = request.response;
     res.headers.set('Access-Control-Allow-Origin', '*');
     res.headers.set('Cache-Control', 'no-store');
+    res.headers.set('X-Content-Type-Options', 'nosniff');
 
     if (request.method != 'GET' && request.method != 'HEAD') {
       res.statusCode = HttpStatus.methodNotAllowed;
@@ -112,6 +131,9 @@ class LocalCardServer {
         final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
         res.statusCode = HttpStatus.ok;
         res.headers.contentType = _contentTypeForPath(assetKey);
+        if (_isHtmlPath(assetKey)) {
+          res.headers.set('Content-Security-Policy', _cardCspPolicy);
+        }
         res.headers.contentLength = bytes.length;
         if (request.method == 'GET') {
           res.add(bytes);
@@ -158,6 +180,9 @@ class LocalCardServer {
       final bytes = await file.readAsBytes();
       final totalLength = bytes.length;
       res.headers.contentType = _contentTypeForPath(targetPath);
+      if (_isHtmlPath(targetPath)) {
+        res.headers.set('Content-Security-Policy', _cardCspPolicy);
+      }
       res.headers.set('Accept-Ranges', 'bytes');
 
       final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -24,14 +25,12 @@ class _FakeMediaPicker implements StudioMediaPicker {
   @override
   Future<PickedStudioMedia?> pickPhoto({
     ImageSource source = ImageSource.gallery,
-  }) async =>
-      media;
+  }) async => media;
 
   @override
   Future<PickedStudioMedia?> pickVideo({
     ImageSource source = ImageSource.gallery,
-  }) async =>
-      media;
+  }) async => media;
 }
 
 Uint8List _makeSizedBundle(String id, int payloadLen) {
@@ -52,7 +51,10 @@ Uint8List _makeSizedBundle(String id, int payloadLen) {
 
 List<int> _makeLibraryZip() {
   final html = '<html></html>'.codeUnits;
-  final archive = Archive()..addFile(ArchiveFile('index.html', html.length, html));
+  final manifest = utf8.encode(jsonEncode({'state': 'library'}));
+  final archive = Archive()
+    ..addFile(ArchiveFile('index.html', html.length, html))
+    ..addFile(ArchiveFile('manifest.json', manifest.length, manifest));
   return ZipEncoder().encode(archive);
 }
 
@@ -149,142 +151,149 @@ void main() {
   });
 
   group('Contributor Mode UI', () {
-    testWidgets('JoinContributorScreen decodes invite link and invokes onJoined',
-        (tester) async {
-      const invite = FamilyInvitePayload(
-        endpointUrl: 'https://cloud.example.com/dav/yts/',
-        familyName: 'Grandma & Kids',
-        kids: [
-          FamilyKidRosterEntry(id: 'k1', name: 'Mina', avatar: '🐰'),
-        ],
-      );
-      final encoded = invite.encode();
-
-      FamilyInvitePayload? joined;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: JoinContributorScreen(
-            providerFactory: (_) => InMemoryFamilyCloudProvider(),
-            onJoined: (i) => joined = i,
-          ),
-        ),
-      );
-
-      await tester.enterText(
-        find.byKey(const ValueKey('contributor-invite-input')),
-        encoded,
-      );
-      await tester.pump();
-      expect(find.textContaining('Grandma & Kids'), findsOneWidget);
-      expect(find.textContaining('Mina'), findsOneWidget);
-
-      await tester.tap(
-        find.byKey(const ValueKey('contributor-join-submit-btn')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(joined, isNotNull);
-      expect(joined!.familyName, 'Grandma & Kids');
-      expect(joined!.kids.first.id, 'k1');
-    });
-
-    testWidgets('ContributorStudioScreen sends photo straight to Family Cloud',
-        (tester) async {
-      tester.view.physicalSize = const Size(1080, 1920);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final tempDir = await tester.runAsync(
-        () => Directory.systemTemp.createTemp('yts_contrib_widget_'),
-      );
-      addTearDown(() async {
-        try {
-          if (tempDir != null && await tempDir.exists()) {
-            await tempDir.delete(recursive: true);
-          }
-        } catch (_) {}
-      });
-
-      final storage = OfflineStorageManager(
-        rootDir: Directory('${tempDir!.path}/buckets'),
-      );
-      await tester.runAsync(() => storage.initialize());
-      final repo = ParentStudioRepository(storage: storage);
-      final cloud = InMemoryFamilyCloudProvider();
-      final sync = FamilyCloudSyncService(
-        provider: cloud,
-        repository: repo,
-        stateDir: Directory('${tempDir.path}/sync'),
-      );
-      await tester.runAsync(() => sync.initialize());
-
-      final fakePhoto = PickedStudioMedia(
-        type: StudioCardType.photo,
-        filename: 'park.jpg',
-        bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]),
-      );
-
-      const settings = AppSettings(
-        onboardingCompleted: true,
-        contributorMode: true,
-        familyCloudConfig: FamilyCloudConfig(
-          enabled: true,
+    testWidgets(
+      'JoinContributorScreen decodes invite link and invokes onJoined',
+      (tester) async {
+        const invite = FamilyInvitePayload(
           endpointUrl: 'https://cloud.example.com/dav/yts/',
-          familyName: 'Test Family Cloud',
-        ),
-        contributorKidRoster: [
-          FamilyKidRosterEntry(id: 'kid_1', name: 'Leo', avatar: '🦊'),
-        ],
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ContributorStudioScreen(
-            settings: settings,
-            repository: repo,
-            syncService: sync,
-            mediaPicker: _FakeMediaPicker(fakePhoto),
-            onExitContributorMode: () {},
-          ),
-        ),
-      );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump();
-
-      // Tap "+ Send Photo / Video to Family" -> Photo from Library -> Save to Feed
-      await tester.tap(find.byKey(const ValueKey('contributor-send-media-btn')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      await tester.tap(find.byKey(const ValueKey('contributor-pick-photo')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-
-      final saveBtn = find.byKey(const ValueKey('quick-save-submit'));
-      expect(saveBtn, findsOneWidget);
-      await tester.tap(saveBtn);
-      for (var i = 0;
-          i < 60 &&
-              find
-                  .textContaining('Synced to Family Cloud')
-                  .evaluate()
-                  .isEmpty;
-          i++) {
-        await tester.pump(const Duration(milliseconds: 30));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          familyName: 'Grandma & Kids',
+          kids: [FamilyKidRosterEntry(id: 'k1', name: 'Mina', avatar: '🐰')],
         );
-      }
-      await tester.pump();
+        final encoded = invite.encode();
 
-      final localCards = await tester.runAsync(repo.listCards);
-      expect(localCards?.length, 1, reason: 'Local card should be saved first');
-      final remoteCards = await cloud.listCards();
-      expect(remoteCards.length, 1);
-      expect(find.textContaining('Synced to Family Cloud'), findsOneWidget);
-    });
+        FamilyInvitePayload? joined;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: JoinContributorScreen(
+              providerFactory: (_) => InMemoryFamilyCloudProvider(),
+              onJoined: (i) => joined = i,
+            ),
+          ),
+        );
+
+        await tester.enterText(
+          find.byKey(const ValueKey('contributor-invite-input')),
+          encoded,
+        );
+        await tester.pump();
+        expect(find.textContaining('Grandma & Kids'), findsOneWidget);
+        expect(find.textContaining('Mina'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('contributor-join-submit-btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(joined, isNotNull);
+        expect(joined!.familyName, 'Grandma & Kids');
+        expect(joined!.kids.first.id, 'k1');
+      },
+    );
+
+    testWidgets(
+      'ContributorStudioScreen sends photo straight to Family Cloud',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 1920);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tempDir = await tester.runAsync(
+          () => Directory.systemTemp.createTemp('yts_contrib_widget_'),
+        );
+        addTearDown(() async {
+          try {
+            if (tempDir != null && await tempDir.exists()) {
+              await tempDir.delete(recursive: true);
+            }
+          } catch (_) {}
+        });
+
+        final storage = OfflineStorageManager(
+          rootDir: Directory('${tempDir!.path}/buckets'),
+        );
+        await tester.runAsync(() => storage.initialize());
+        final repo = ParentStudioRepository(storage: storage);
+        final cloud = InMemoryFamilyCloudProvider();
+        final sync = FamilyCloudSyncService(
+          provider: cloud,
+          repository: repo,
+          stateDir: Directory('${tempDir.path}/sync'),
+        );
+        await tester.runAsync(() => sync.initialize());
+
+        final fakePhoto = PickedStudioMedia(
+          type: StudioCardType.photo,
+          filename: 'park.jpg',
+          bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]),
+        );
+
+        const settings = AppSettings(
+          onboardingCompleted: true,
+          contributorMode: true,
+          familyCloudConfig: FamilyCloudConfig(
+            enabled: true,
+            endpointUrl: 'https://cloud.example.com/dav/yts/',
+            familyName: 'Test Family Cloud',
+          ),
+          contributorKidRoster: [
+            FamilyKidRosterEntry(id: 'kid_1', name: 'Leo', avatar: '🦊'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ContributorStudioScreen(
+              settings: settings,
+              repository: repo,
+              syncService: sync,
+              mediaPicker: _FakeMediaPicker(fakePhoto),
+              onExitContributorMode: () {},
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
+
+        // Tap "+ Send Photo / Video to Family" -> Photo from Library -> Save to Feed
+        await tester.tap(
+          find.byKey(const ValueKey('contributor-send-media-btn')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(find.byKey(const ValueKey('contributor-pick-photo')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final saveBtn = find.byKey(const ValueKey('quick-save-submit'));
+        expect(saveBtn, findsOneWidget);
+        await tester.tap(saveBtn);
+        for (
+          var i = 0;
+          i < 60 &&
+              find.textContaining('Synced to Family Cloud').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+        }
+        await tester.pump();
+
+        final localCards = await tester.runAsync(repo.listCards);
+        expect(
+          localCards?.length,
+          1,
+          reason: 'Local card should be saved first',
+        );
+        final remoteCards = await cloud.listCards();
+        expect(remoteCards.length, 1);
+        expect(find.textContaining('Synced to Family Cloud'), findsOneWidget);
+      },
+    );
   });
 }

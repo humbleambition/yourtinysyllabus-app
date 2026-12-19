@@ -18,14 +18,15 @@ List<int> _makeCardZip({
   final htmlBytes = utf8.encode(htmlContent);
   archive.addFile(ArchiveFile('index.html', htmlBytes.length, htmlBytes));
 
-  if (minAppVersion != null) {
-    final manifestBytes = utf8.encode(
-      jsonEncode({'min_app_version': minAppVersion}),
-    );
-    archive.addFile(
-      ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
-    );
-  }
+  final manifestBytes = utf8.encode(
+    jsonEncode({
+      'state': 'library',
+      'min_app_version': ?minAppVersion,
+    }),
+  );
+  archive.addFile(
+    ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
+  );
   if (paddingBytes > 0) {
     final pad = List<int>.filled(paddingBytes, 65);
     archive.addFile(ArchiveFile('asset.bin', pad.length, pad));
@@ -108,7 +109,10 @@ void main() {
           ),
       ];
 
-      final engine = PresentationEngine(sameCardCooldown: 18, random: Random(42));
+      final engine = PresentationEngine(
+        sameCardCooldown: 18,
+        random: Random(42),
+      );
       final queue = engine.buildQueue(
         profile: profile,
         catalog: catalog,
@@ -216,13 +220,16 @@ void main() {
         ),
       ];
 
-      final engine = PresentationEngine(sameCardCooldown: 15, random: Random(7));
+      final engine = PresentationEngine(
+        sameCardCooldown: 15,
+        random: Random(7),
+      );
       final queue = engine.buildQueue(
         profile: profile,
         catalog: catalog,
         count: 4,
         now: DateTime(2026, 6, 1),
-        shuffleClusters: false,
+        libraryOrder: LibraryOrder.catalog,
       );
 
       final ids = queue.map((q) => q.card.id).toList();
@@ -241,7 +248,9 @@ void main() {
 
   group('OfflineStorageManager two-bucket isolation', () {
     test('enforces min_app_version, LRU eviction in Bucket 1, and isolation from Bucket 2', () async {
-      final tempDir = await Directory.systemTemp.createTemp('yts_storage_test_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'yts_storage_test_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) {
           await tempDir.delete(recursive: true);

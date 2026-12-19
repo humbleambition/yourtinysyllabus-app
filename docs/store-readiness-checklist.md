@@ -56,4 +56,4 @@ This document summarizes the privacy, COPPA, Apple Kids Category, and Google Pla
    flutter build ipa --release --dart-define=RC_IOS_API_KEY=<YOUR_IOS_KEY>
    flutter build appbundle --release --dart-define=RC_ANDROID_API_KEY=<YOUR_ANDROID_KEY>
    ```
-4. On macOS/Xcode: confirm `ios/Runner/PrivacyInfo.xcprivacy` is included in the `Runner` target's **Copy Bundle Resources** phase before archiving.
+4. `ios/Runner/PrivacyInfo.xcprivacy` is registered in `ios/Runner.xcodeproj/project.pbxproj` (`Runner` **Copy Bundle Resources** phase) — verify in Xcode before archiving.

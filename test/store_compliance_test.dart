@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:your_tiny_syllabus/models/kid_profile.dart';
+import 'package:your_tiny_syllabus/player/karaoke_highlighter.dart';
+import 'package:your_tiny_syllabus/player/voice_player.dart';
 
 void main() {
   group('2026 App Store & Google Play Families Policy Automated Compliance Audit', () {
@@ -57,6 +60,237 @@ void main() {
       }
     });
 
+    test('kid-zone screens contain zero external https links, sign-in prompts, or family_cloud imports', () {
+      const kidZonePaths = [
+        'lib/ui/shell/kid_viewport_shell.dart',
+        'lib/ui/shell/sleepy_idle_overlay.dart',
+        'lib/ui/shell/topic_picker_view.dart',
+        'lib/player/card_feed_view.dart',
+        'lib/player/local_card_server.dart',
+        'lib/ui/gate/goodnight_screen.dart',
+      ];
+      for (final path in kidZonePaths) {
+        final content = File(path).readAsStringSync();
+        expect(
+          content.contains('https://'),
+          isFalse,
+          reason: 'External https URL found in kid-zone file $path',
+        );
+        expect(
+          content.contains('family_cloud'),
+          isFalse,
+          reason: 'family_cloud import found in kid-zone file $path',
+        );
+        expect(
+          content.toLowerCase().contains('sign in'),
+          isFalse,
+          reason: 'Sign-in prompt found in kid-zone file $path',
+        );
+      }
+    });
+
+    test('app code and platform files use no device IDs, ad IDs or tracking APIs', () {
+      const forbidden = [
+        'device_info',
+        'androidId',
+        'identifierForVendor',
+        'advertisingId',
+        'AdvertisingIdClient',
+        'AppTrackingTransparency',
+        'ASIdentifierManager',
+        'getImei',
+        'firebase',
+        'google-analytics',
+        'googletagmanager',
+        'doubleclick',
+      ];
+      final sources = <File>[
+        ...Directory('lib')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart')),
+        ...Directory('assets/sample_cards')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.html') || f.path.endsWith('.js')),
+        File('pubspec.yaml'),
+        File('android/app/build.gradle.kts'),
+      ].where((f) => f.existsSync());
+      for (final file in sources) {
+        // Comments and the About text may name what the app does NOT do.
+        final code = file
+            .readAsLinesSync()
+            .where((l) {
+              final t = l.trimLeft();
+              return !t.startsWith('//') && !t.startsWith("'•") && !t.startsWith('#');
+            })
+            .join('\n');
+        for (final word in forbidden) {
+          expect(code.contains(word), isFalse,
+              reason: '$word found in ${file.path}');
+        }
+      }
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist.contains('NSUserTrackingUsageDescription'), isFalse);
+    });
+
+    test('the feed engine and card runtime make no network calls and open no links', () {
+      const runtimePaths = [
+        'lib/engine/presentation_engine.dart',
+        'lib/engine/age_tuple_order.dart',
+        'lib/engine/series_units.dart',
+        'lib/engine/graduation_policy.dart',
+        'lib/engine/ladder_gate.dart',
+        'lib/models/kid_profile.dart',
+        'lib/models/learning_card.dart',
+        'lib/player/card_bridge.dart',
+        'lib/player/card_feed_view.dart',
+        'lib/player/karaoke_highlighter.dart',
+        'lib/player/voice_player.dart',
+      ];
+      for (final path in runtimePaths) {
+        final content = File(path).readAsStringSync();
+        for (final word in [
+          'https://',
+          'package:http',
+          'HttpClient',
+          'url_launcher',
+          'launchUrl',
+          'share_plus',
+          'family_cloud_sync',
+        ]) {
+          expect(content.contains(word), isFalse,
+              reason: '$word found in kid runtime file $path');
+        }
+      }
+      expect(File('pubspec.yaml').readAsStringSync().contains('url_launcher'),
+          isFalse);
+    });
+
+    test('Parent Gate stands in front of settings, offline bank, Credits, Family Cloud and invites', () {
+      final app = File('lib/app.dart').readAsStringSync();
+
+      // The Parent Zone route (settings, offline bank controls, About and
+      // Credits, Family Cloud) is pushed in one place, after the gate passed.
+      final zone = app.substring(app.indexOf('Future<void> _openParentGateAndZone'));
+      final gateAt = zone.indexOf('ParentGateScreen.show(');
+      final passAt = zone.indexOf('if (!passed || !mounted) return;');
+      final pushAt = zone.indexOf('ParentZoneScreen(');
+      expect(gateAt, greaterThan(0));
+      expect(passAt, greaterThan(gateAt));
+      expect(pushAt, greaterThan(passAt));
+      expect('Navigator.of(parentContext).push'.allMatches(app).length, 1);
+
+      // An invite link that arrives once a child profile exists goes through
+      // the gate before the join screen opens.
+      final join = app.substring(
+        app.indexOf('Future<void> _openProtectedDeepLinkJoin'),
+        app.indexOf('Future<void> _openJoinContributor'),
+      );
+      expect(join.indexOf('ParentGateScreen.show('), greaterThan(0));
+      expect(join.indexOf('_openJoinContributor('),
+          greaterThan(join.indexOf('if (!passed || !mounted) return;')));
+      expect(app, contains('_openProtectedDeepLinkJoin(widget.initialDeepLink!)'));
+
+      // Those screens are only ever built from parent-side code.
+      const parentOnly = {
+        'FamilyCloudScreen(': ['lib/ui/parent/'],
+        'PaywallScreen(': ['lib/ui/parent/'],
+        'ContentControlsTab(': ['lib/ui/parent/'],
+        'SuggestAndAboutTab(': ['lib/ui/parent/'],
+        'Credits': ['lib/ui/parent/'],
+        'offlineBankDuration:': ['lib/ui/parent/', 'lib/models/', 'lib/app.dart'],
+      };
+      final dartFiles = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'));
+      for (final file in dartFiles) {
+        final path = file.path.replaceAll('\\', '/');
+        final content = file.readAsStringSync();
+        for (final entry in parentOnly.entries) {
+          if (!content.contains(entry.key)) continue;
+          expect(entry.value.any(path.contains), isTrue,
+              reason: '${entry.key} used outside the parent side: $path');
+        }
+      }
+
+      // The kid feed and its overlays never import a parent screen.
+      for (final path in [
+        'lib/ui/shell/kid_viewport_shell.dart',
+        'lib/ui/shell/sleepy_idle_overlay.dart',
+        'lib/ui/shell/topic_picker_view.dart',
+        'lib/player/card_feed_view.dart',
+        'lib/ui/gate/goodnight_screen.dart',
+      ]) {
+        final content = File(path).readAsStringSync();
+        expect(content.contains('ui/parent/'), isFalse, reason: path);
+        expect(content.contains('ui/studio/'), isFalse, reason: path);
+      }
+    });
+
+    test('es is neutral Latin American Spanish and zh-TW is Taiwan Mandarin with Zhuyin', () {
+      expect(VoicePlayer.normalizeLocale('es'), 'es-MX');
+      expect(VoicePlayer.normalizeLocale('es-ES'), 'es-MX');
+      expect(VoicePlayer.normalizeLocale('es-419'), 'es-MX');
+      expect(VoicePlayer.normalizeLocale('zh-TW'), 'zh-TW');
+      expect(VoicePlayer.normalizeLocale('zh'), 'zh-TW');
+      expect(File('lib/player/voice_player.dart').readAsStringSync(),
+          isNot(contains("locale: 'es-ES'")));
+
+      // Spain-only forms never appear in app text or bundled cards.
+      final spainOnly = RegExp(
+        r'\b(vosotr[oa]s|vuestr[oa]s?|os\s+gusta|ordenador|zumo|vale\b)',
+        caseSensitive: false,
+      );
+      final textFiles = <File>[
+        ...Directory('lib').listSync(recursive: true).whereType<File>(),
+        ...Directory('assets/sample_cards')
+            .listSync(recursive: true)
+            .whereType<File>(),
+      ].where((f) =>
+          f.path.endsWith('.dart') ||
+          f.path.endsWith('.html') ||
+          f.path.endsWith('.js'));
+      for (final file in textFiles) {
+        final match = spainOnly.firstMatch(file.readAsStringSync());
+        expect(match, isNull,
+            reason: 'Spain-only Spanish "${match?.group(0)}" in ${file.path}');
+      }
+
+      // Spanish words light up by syllable; zh-TW by character with Zhuyin.
+      expect(KaraokeTokenizer.syllabify('pelota', languageCode: 'es'),
+          ['pe', 'lo', 'ta']);
+      final zh = KaraokeTokenizer.tokenize(
+        '貓咪',
+        languageCode: 'zh-TW',
+        zhuyinPerToken: const ['ㄇㄠ', 'ㄇㄧ'],
+      );
+      expect(zh.map((t) => t.zhuyin), ['ㄇㄠ', 'ㄇㄧ']);
+
+      // Zhuyin is on by default and the feed passes the choice to zh-TW cards.
+      final kid = KidProfile(
+        id: 'k',
+        name: 'K',
+        avatar: '🦊',
+        birthday: DateTime(2022, 1, 1),
+      );
+      expect(kid.showZhuyin, isTrue);
+      expect(kid.languageWeights.keys.toSet(), {'en', 'zh-TW', 'es'});
+      expect(File('lib/app.dart').readAsStringSync(),
+          contains("'zhuyin': profile.showZhuyin ? '1' : '0'"));
+    });
+
+    test('AndroidManifest and Info.plist declare yourtinysyllabus invite deep link scheme', () {
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android:scheme="yourtinysyllabus"'));
+      expect(manifest, contains('android:host="invite"'));
+
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('<string>yourtinysyllabus</string>'));
+    });
+
     test('all Chinese UI strings in lib/ strictly use Traditional Chinese (zh-TW)', () {
       // Common Simplified-only characters that must never appear in Taiwan Mandarin UI.
       const simplifiedOnlyChars = [
@@ -94,6 +328,84 @@ void main() {
           );
         }
       }
+    });
+
+    test('bundled sample HTML5 cards have zero external URLs, zero auto-advance traps, zero Simplified Chinese, and support karaoke + Zhuyin', () {
+      const simplifiedOnlyChars = [
+        '体',
+        '简',
+        '语',
+        '国',
+        '学',
+        '画',
+        '声',
+        '猫',
+        '鸟',
+        '车',
+        '门',
+        '关',
+        '开',
+        '说',
+        '话',
+        '云',
+        '设',
+        '置',
+        '录',
+      ];
+
+      final sampleDir = Directory('assets/sample_cards');
+      final htmlFiles = sampleDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.html'))
+          .toList();
+      expect(htmlFiles.length, 4);
+
+      for (final file in htmlFiles) {
+        final html = file.readAsStringSync();
+        expect(html.contains('http://'), isFalse, reason: file.path);
+        expect(html.contains('https://'), isFalse, reason: file.path);
+        expect(html.contains('meta http-equiv="refresh"'), isFalse, reason: file.path);
+        expect(html.contains('window.open'), isFalse, reason: file.path);
+        expect(html.contains('location.href'), isFalse, reason: file.path);
+        expect(html.contains('ytsOnKaraokeProgress'), isTrue, reason: file.path);
+        expect(html.contains('yts:idle'), isTrue, reason: file.path);
+        for (final ch in simplifiedOnlyChars) {
+          expect(
+            html.contains(ch),
+            isFalse,
+            reason: 'Simplified char "$ch" found in ${file.path}',
+          );
+        }
+      }
+
+      final zhCard = File('assets/sample_cards/card_zhtw_animals/index.html')
+          .readAsStringSync();
+      expect(zhCard, contains('hide-zhuyin'));
+      expect(zhCard, contains('rt class="zhuyin"'));
+
+      final dragCard = File('assets/sample_cards/card_drag_star/index.html')
+          .readAsStringSync();
+      expect(dragCard, contains('hide-zhuyin'));
+      expect(dragCard, contains('lock_swipe'));
+      expect(dragCard, contains('unlock_swipe'));
+      expect(dragCard, contains("lang === 'zh-TW'"));
+      expect(dragCard, contains("COPY = {"));
+    });
+
+    test('iOS Xcode project registers PrivacyInfo.xcprivacy and WebView/Server enforce offline containment', () {
+      final pbxproj =
+          File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      expect(pbxproj, contains('PrivacyInfo.xcprivacy'));
+      expect(pbxproj, contains('PrivacyInfo.xcprivacy in Resources'));
+
+      final pool = File('lib/player/webview_card_pool.dart').readAsStringSync();
+      expect(pool, contains('NavigationDelegate'));
+      expect(pool, contains('NavigationDecision.prevent'));
+
+      final server = File('lib/player/local_card_server.dart').readAsStringSync();
+      expect(server, contains('Content-Security-Policy'));
+      expect(server, contains("frame-src 'none'"));
     });
   });
 }

@@ -39,34 +39,50 @@ class RecentlySeenTab extends StatelessWidget {
           )
         else
           for (final seen in profile.recentlySeen)
-            Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                title: Text(
-                  seen.title,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text('${seen.topic} · ${seen.languageCode}'),
-                trailing: Wrap(
-                  spacing: 6,
-                  children: [
-                    OutlinedButton(
-                      onPressed: () => onProfileChanged(
-                        profile.hideCardInLanguage(
-                          seen.cardId,
-                          seen.languageCode,
+            Builder(
+              builder: (context) {
+                final isHiddenAll =
+                    profile.hiddenCardIds.contains(seen.cardId);
+                final isHiddenLang =
+                    profile.isCardHidden(seen.cardId, seen.languageCode);
+                final statusSuffix = isHiddenAll
+                    ? ' · Hidden in all languages'
+                    : (isHiddenLang ? ' · Hidden in ${seen.languageCode}' : '');
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    title: Text(
+                      seen.title,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle:
+                        Text('${seen.topic} · ${seen.languageCode}$statusSuffix'),
+                    trailing: Wrap(
+                      spacing: 6,
+                      children: [
+                        OutlinedButton(
+                          onPressed: isHiddenLang
+                              ? null
+                              : () => onProfileChanged(
+                                    profile.hideCardInLanguage(
+                                      seen.cardId,
+                                      seen.languageCode,
+                                    ),
+                                  ),
+                          child: Text('Hide (${seen.languageCode})'),
                         ),
-                      ),
-                      child: Text('Hide (${seen.languageCode})'),
+                        FilledButton.tonal(
+                          onPressed: isHiddenAll
+                              ? null
+                              : () => onProfileChanged(
+                                  profile.hideCard(seen.cardId)),
+                          child: const Text('Hide'),
+                        ),
+                      ],
                     ),
-                    FilledButton.tonal(
-                      onPressed: () =>
-                          onProfileChanged(profile.hideCard(seen.cardId)),
-                      child: const Text('Hide'),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
         const SizedBox(height: 24),
         const Text(
@@ -99,20 +115,21 @@ class RecentlySeenTab extends StatelessWidget {
               ),
             ),
           for (final entry in profile.hiddenCardLanguages.entries)
-            for (final lang in entry.value)
-              Card(
-                child: ListTile(
-                  title: Text(entry.key),
-                  subtitle: Text('Hidden in $lang'),
-                  trailing: TextButton.icon(
-                    onPressed: () => onProfileChanged(
-                      profile.unhideCardInLanguage(entry.key, lang),
+            if (!profile.hiddenCardIds.contains(entry.key))
+              for (final lang in entry.value)
+                Card(
+                  child: ListTile(
+                    title: Text(entry.key),
+                    subtitle: Text('Hidden in $lang'),
+                    trailing: TextButton.icon(
+                      onPressed: () => onProfileChanged(
+                        profile.unhideCardInLanguage(entry.key, lang),
+                      ),
+                      icon: const Icon(Icons.undo_rounded),
+                      label: const Text('Undo'),
                     ),
-                    icon: const Icon(Icons.undo_rounded),
-                    label: const Text('Undo'),
                   ),
                 ),
-              ),
         ],
       ],
     );

@@ -332,7 +332,10 @@ class YtsCardHtmlGenerator {
     titlePill.style.display = 'block';
     if (CONFIG.voice_label_file) {
       titlePill.style.cursor = 'pointer';
-      titlePill.addEventListener('click', () => playClip(CONFIG.voice_label_file));
+      titlePill.addEventListener('click', () => {
+        postBridge('interaction');
+        playClip(CONFIG.voice_label_file);
+      });
     }
   }
 
@@ -368,6 +371,7 @@ class YtsCardHtmlGenerator {
     }
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
+      postBridge('interaction');
       btn.classList.remove('bouncing');
       void btn.offsetWidth;
       btn.classList.add('bouncing');
@@ -451,6 +455,7 @@ class YtsCardHtmlGenerator {
     canvas.addEventListener('pointerdown', (e) => {
       if (revealed) return;
       rubbing = true;
+      postBridge('interaction');
       postBridge('lock_swipe');
       canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
       eraseAt(e.clientX, e.clientY);
@@ -480,6 +485,11 @@ class YtsCardHtmlGenerator {
     postBridge('unlock_swipe');
   };
   window.addEventListener('yts:pause', stopAllClips);
+  window.addEventListener('yts:idle', (e) => {
+    if (e && e.detail && e.detail.state === 'asleep') {
+      window.ytsOnInactive();
+    }
+  });
   postBridge('ready');
 </script>
 </body>
@@ -552,6 +562,7 @@ class YtsCardHtmlGenerator {
 
   let isActive = true;
   let firedSfxIds = new Set();
+  let reportedComplete = false;
 
   if (CONFIG.title && CONFIG.title.trim().length > 0) {
     titlePill.textContent = CONFIG.title;
@@ -596,6 +607,10 @@ class YtsCardHtmlGenerator {
       }
     }
     if (endSec !== null && video.currentTime >= endSec) {
+      if (!reportedComplete) {
+        reportedComplete = true;
+        postBridge('complete');
+      }
       if (loopClip) {
         firedSfxIds.clear();
         video.currentTime = startSec;
@@ -609,6 +624,10 @@ class YtsCardHtmlGenerator {
   });
 
   video.addEventListener('ended', () => {
+    if (!reportedComplete) {
+      reportedComplete = true;
+      postBridge('complete');
+    }
     if (loopClip) {
       seekToStartAndPlay();
     } else {
@@ -618,11 +637,13 @@ class YtsCardHtmlGenerator {
   });
 
   replayBtn.addEventListener('click', () => {
+    postBridge('interaction');
     AudioEngine.ensureCtx();
     seekToStartAndPlay();
   });
 
   video.addEventListener('click', () => {
+    postBridge('interaction');
     AudioEngine.ensureCtx();
     if (video.paused) {
       seekToStartAndPlay();
@@ -638,6 +659,11 @@ class YtsCardHtmlGenerator {
     pausePlayback();
   };
   window.addEventListener('yts:pause', pausePlayback);
+  window.addEventListener('yts:idle', (e) => {
+    if (e && e.detail && e.detail.state === 'asleep') {
+      window.ytsOnInactive();
+    }
+  });
   postBridge('ready');
 </script>
 </body>

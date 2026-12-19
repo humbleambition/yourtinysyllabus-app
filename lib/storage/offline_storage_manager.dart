@@ -17,7 +17,11 @@ class IncompatibleAppVersionException implements Exception {
 }
 
 class StorageCapExceededException implements Exception {
-  StorageCapExceededException(this.bucketName, this.requestedBytes, this.capBytes);
+  StorageCapExceededException(
+    this.bucketName,
+    this.requestedBytes,
+    this.capBytes,
+  );
   final String bucketName;
   final int requestedBytes;
   final int capBytes;
@@ -53,21 +57,23 @@ class StoredCardRecord {
   }
 
   Map<String, dynamic> toJson() => {
-        'cardId': cardId,
-        'sizeBytes': sizeBytes,
-        'installedAt': installedAt.toIso8601String(),
-        'lastViewedAt': lastViewedAt.toIso8601String(),
-        'minAppVersion': minAppVersion,
-      };
+    'cardId': cardId,
+    'sizeBytes': sizeBytes,
+    'installedAt': installedAt.toIso8601String(),
+    'lastViewedAt': lastViewedAt.toIso8601String(),
+    'minAppVersion': minAppVersion,
+  };
 
   factory StoredCardRecord.fromJson(Map<String, dynamic> json) {
     return StoredCardRecord(
       cardId: (json['cardId'] ?? '').toString(),
       sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
       installedAt:
-          DateTime.tryParse((json['installedAt'] ?? '').toString()) ?? DateTime.now(),
+          DateTime.tryParse((json['installedAt'] ?? '').toString()) ??
+          DateTime.now(),
       lastViewedAt:
-          DateTime.tryParse((json['lastViewedAt'] ?? '').toString()) ?? DateTime.now(),
+          DateTime.tryParse((json['lastViewedAt'] ?? '').toString()) ??
+          DateTime.now(),
       minAppVersion: (json['minAppVersion'] ?? '1.0.0').toString(),
     );
   }
@@ -100,13 +106,16 @@ class OfflineStorageManager {
   final Map<String, StoredCardRecord> _bucket1Index = {};
   final Map<String, StoredCardRecord> _bucket2Index = {};
 
-  Directory get libraryBucketDir => Directory(p.join(rootDir.path, 'library_bank'));
+  Directory get libraryBucketDir =>
+      Directory(p.join(rootDir.path, 'library_bank'));
   Directory get parentStudioBucketDir =>
       Directory(p.join(rootDir.path, 'parent_studio'));
   Directory get _stagingRootDir => Directory(p.join(rootDir.path, '.staging'));
 
-  File get _bucket1IndexFile => File(p.join(rootDir.path, 'bucket1_index.json'));
-  File get _bucket2IndexFile => File(p.join(rootDir.path, 'bucket2_index.json'));
+  File get _bucket1IndexFile =>
+      File(p.join(rootDir.path, 'bucket1_index.json'));
+  File get _bucket2IndexFile =>
+      File(p.join(rootDir.path, 'bucket2_index.json'));
 
   int get libraryBudgetBytes =>
       libraryBudgetBytesOverride ?? bankDuration.budgetBytes;
@@ -173,19 +182,34 @@ class OfflineStorageManager {
   /// Atomically unzips and installs a library card bundle into Bucket 1.
   /// Checks `min_app_version`, extracts into a temp staging folder, validates
   /// `index.html`, swaps atomically, and runs Bucket 1 LRU eviction.
+  ///
+  /// Fails closed on approval (A-APPROVE-1): a single-card ZIP must carry a
+  /// `manifest.json` with `state == "library"`; a missing manifest, missing
+  /// state or any other state is refused. [packState] is the card's `state`
+  /// from its pack manifest, already checked by `LibraryPackManager`; when it
+  /// is `"library"` the ZIP may omit its own state, but a ZIP that names a
+  /// different state is still refused.
   Future<List<String>> installLibraryBundleZip({
     required String cardId,
     required List<int> zipBytes,
     String minAppVersion = '1.0.0',
+    String? packState,
     DateTime? now,
   }) async {
+    if (packState != null && packState != 'library') {
+      throw FormatException('Unapproved library card state: $packState');
+    }
+
     if (!isAppVersionCompatible(currentAppVersion, minAppVersion)) {
       throw IncompatibleAppVersionException(minAppVersion, currentAppVersion);
     }
 
     final timestamp = now ?? DateTime.now();
     final stagingDir = Directory(
-      p.join(_stagingRootDir.path, 'lib_${cardId}_${timestamp.microsecondsSinceEpoch}'),
+      p.join(
+        _stagingRootDir.path,
+        'lib_${cardId}_${timestamp.microsecondsSinceEpoch}',
+      ),
     );
     await stagingDir.create(recursive: true);
 
@@ -194,6 +218,7 @@ class OfflineStorageManager {
       var totalSize = 0;
       var hasIndexHtml = false;
       String? manifestMinVersion;
+      String? zipState;
 
       final stagingNorm = p.normalize(stagingDir.path);
       for (final file in archive) {
@@ -213,19 +238,39 @@ class OfflineStorageManager {
         if (base == 'manifest.json') {
           try {
             final decoded = jsonDecode(utf8.decode(data));
-            if (decoded is Map && decoded['min_app_version'] != null) {
-              manifestMinVersion = decoded['min_app_version'].toString();
+            if (decoded is Map) {
+              if (decoded['state'] != null) {
+                zipState = decoded['state'].toString();
+                if (zipState != 'library') {
+                  throw FormatException(
+                    'Unapproved library card state: $zipState',
+                  );
+                }
+              }
+              if (decoded['min_app_version'] != null) {
+                manifestMinVersion = decoded['min_app_version'].toString();
+              }
             }
+          } on FormatException {
+            rethrow;
           } catch (_) {}
         }
       }
 
       if (manifestMinVersion != null &&
           !isAppVersionCompatible(currentAppVersion, manifestMinVersion)) {
-        throw IncompatibleAppVersionException(manifestMinVersion, currentAppVersion);
+        throw IncompatibleAppVersionException(
+          manifestMinVersion,
+          currentAppVersion,
+        );
       }
       if (!hasIndexHtml) {
         throw const FormatException('Card bundle missing index.html');
+      }
+      if (zipState != 'library' && packState != 'library') {
+        throw const FormatException(
+          'Card bundle has no approved state (manifest.json state "library")',
+        );
       }
 
       final targetDir = Directory(p.join(libraryBucketDir.path, cardId));
@@ -251,15 +296,22 @@ class OfflineStorageManager {
   Future<void> markLibraryCardViewed(String cardId, {DateTime? now}) async {
     final existing = _bucket1Index[cardId];
     if (existing == null) return;
-    _bucket1Index[cardId] = existing.copyWith(lastViewedAt: now ?? DateTime.now());
+    _bucket1Index[cardId] = existing.copyWith(
+      lastViewedAt: now ?? DateTime.now(),
+    );
     await _saveIndex(_bucket1IndexFile, _bucket1Index);
   }
 
   /// Updates `lastViewedAt` for LRU Auto-Offload tracking in Bucket 2.
-  Future<void> markParentStudioCardViewed(String cardId, {DateTime? now}) async {
+  Future<void> markParentStudioCardViewed(
+    String cardId, {
+    DateTime? now,
+  }) async {
     final existing = _bucket2Index[cardId];
     if (existing == null) return;
-    _bucket2Index[cardId] = existing.copyWith(lastViewedAt: now ?? DateTime.now());
+    _bucket2Index[cardId] = existing.copyWith(
+      lastViewedAt: now ?? DateTime.now(),
+    );
     await _saveIndex(_bucket2IndexFile, _bucket2Index);
   }
 
@@ -312,7 +364,10 @@ class OfflineStorageManager {
     required Map<String, List<int>> files,
     DateTime? now,
   }) async {
-    final newBytes = files.values.fold<int>(0, (sum, data) => sum + data.length);
+    final newBytes = files.values.fold<int>(
+      0,
+      (sum, data) => sum + data.length,
+    );
     final existingBytes = _bucket2Index[cardId]?.sizeBytes ?? 0;
     final projectedTotal = parentStudioUsedBytes - existingBytes + newBytes;
 
@@ -326,7 +381,10 @@ class OfflineStorageManager {
 
     final timestamp = now ?? DateTime.now();
     final stagingDir = Directory(
-      p.join(_stagingRootDir.path, 'studio_${cardId}_${timestamp.microsecondsSinceEpoch}'),
+      p.join(
+        _stagingRootDir.path,
+        'studio_${cardId}_${timestamp.microsecondsSinceEpoch}',
+      ),
     );
     await stagingDir.create(recursive: true);
 
@@ -384,7 +442,9 @@ class OfflineStorageManager {
     return false;
   }
 
-  Future<List<String>> _evictBucket1LruIfNeeded({String? protectedCardId}) async {
+  Future<List<String>> _evictBucket1LruIfNeeded({
+    String? protectedCardId,
+  }) async {
     final evicted = <String>[];
 
     while (libraryUsedBytes > libraryBudgetBytes ||
@@ -444,8 +504,9 @@ class OfflineStorageManager {
       if (decoded is Map<String, dynamic>) {
         for (final entry in decoded.entries) {
           if (entry.value is Map<String, dynamic>) {
-            target[entry.key] =
-                StoredCardRecord.fromJson(entry.value as Map<String, dynamic>);
+            target[entry.key] = StoredCardRecord.fromJson(
+              entry.value as Map<String, dynamic>,
+            );
           }
         }
       }

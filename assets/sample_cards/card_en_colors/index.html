@@ -13,7 +13,17 @@
       padding: 40px 24px 48px; color: #1E293B;
     }
     .badge { background: rgba(255,255,255,0.85); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; color: #92400E; }
-    h1 { font-size: 32px; text-align: center; margin: 12px 0; line-height: 1.25; }
+    h1 { font-size: 32px; text-align: center; margin: 12px 0; line-height: 1.35; }
+    .k-word {
+      display: inline-block; padding: 2px 6px; margin: 0 2px; border-radius: 10px;
+      transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+    }
+    .k-syl { display: inline-block; border-radius: 6px; transition: background-color 0.14s ease, color 0.14s ease; }
+    .k-word.is-active, .k-syl.is-active {
+      background: #1D4ED8; color: #FFFFFF; transform: scale(1.08);
+      box-shadow: 0 4px 12px rgba(29,78,216,0.28);
+    }
+    .k-word.is-spoken { background: rgba(29,78,216,0.12); }
     .grid { display: flex; gap: 22px; flex-wrap: wrap; justify-content: center; width: 100%; max-width: 340px; }
     .shape {
       width: 124px; height: 124px; border-radius: 999px; border: 6px solid #FFFFFF;
@@ -34,7 +44,12 @@
 <body>
   <div class="badge">Colors · English</div>
   <div>
-    <h1>Tap the Blue Circle!</h1>
+    <h1 id="headline">
+      <span class="k-word" data-word="0">Tap</span>
+      <span class="k-word" data-word="1">the</span>
+      <span class="k-word" data-word="2">Blue</span>
+      <span class="k-word" data-word="3"><span class="k-syl">Cir</span><span class="k-syl">cle!</span></span>
+    </h1>
     <div id="status" class="status"></div>
   </div>
   <div class="grid">
@@ -46,12 +61,74 @@
 
   <script type="module">
     let audioCtx = null;
+    let karaokeFallbackTimer = null;
+    let nativeKaraokeSeen = false;
+
     function send(type, payload = {}) {
       const msg = JSON.stringify({ type, ...payload });
       if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
         window.YtsBridge.postMessage(msg);
       }
     }
+
+    function clearKaraoke() {
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      document.querySelectorAll('.k-word, .k-syl').forEach((el) => {
+        el.classList.remove('is-active', 'is-spoken');
+      });
+    }
+
+    function applyKaraokeIndex(idx, isDone) {
+      const words = document.querySelectorAll('#headline .k-word');
+      if (isDone) {
+        clearKaraoke();
+        return;
+      }
+      words.forEach((el, i) => {
+        el.classList.toggle('is-active', i === idx);
+        el.classList.toggle('is-spoken', i < idx);
+      });
+    }
+
+    function startLocalKaraokeFallback() {
+      clearKaraoke();
+      nativeKaraokeSeen = false;
+      const words = document.querySelectorAll('#headline .k-word');
+      if (words.length === 0) return;
+      let step = 0;
+      applyKaraokeIndex(0, false);
+      karaokeFallbackTimer = setInterval(() => {
+        if (nativeKaraokeSeen) {
+          clearInterval(karaokeFallbackTimer);
+          karaokeFallbackTimer = null;
+          return;
+        }
+        step++;
+        if (step >= words.length) {
+          clearKaraoke();
+        } else {
+          applyKaraokeIndex(step, false);
+        }
+      }, 420);
+    }
+
+    window.ytsOnKaraokeProgress = (detail) => {
+      if (!detail) return;
+      nativeKaraokeSeen = true;
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      if (detail.voiceId === 'en_color_blue_prompt') {
+        applyKaraokeIndex(detail.tokenIndex, !!detail.isDone);
+      } else if (detail.isDone) {
+        clearKaraoke();
+      }
+    };
+
     function chime(freq) {
       try {
         audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -70,6 +147,7 @@
     const status = document.getElementById('status');
     document.querySelectorAll('.shape').forEach((btn) => {
       btn.addEventListener('click', () => {
+        send('interaction');
         const color = btn.dataset.color;
         if (color === 'blue') {
           btn.classList.add('win');
@@ -88,9 +166,20 @@
       });
     });
 
-    window.ytsOnActive = () => { send('play_voice', { id: 'en_color_blue_prompt' }); };
-    window.ytsOnInactive = () => { if (audioCtx && audioCtx.state === 'running') audioCtx.suspend(); };
-    window.addEventListener('yts:pause', () => { if (audioCtx && audioCtx.state === 'running') audioCtx.suspend(); });
+    function pauseCard() {
+      clearKaraoke();
+      if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
+    }
+
+    window.ytsOnActive = () => {
+      startLocalKaraokeFallback();
+      send('play_voice', { id: 'en_color_blue_prompt' });
+    };
+    window.ytsOnInactive = pauseCard;
+    window.addEventListener('yts:pause', pauseCard);
+    window.addEventListener('yts:idle', (e) => {
+      if (e && e.detail && e.detail.state === 'asleep') pauseCard();
+    });
 
     send('ready', { cardId: 'card_en_colors', lang: 'en' });
   </script>

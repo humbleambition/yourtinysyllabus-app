@@ -7,6 +7,7 @@ enum CardBridgeEventType {
   complete,
   lockSwipe,
   unlockSwipe,
+  interaction,
   unknown,
 }
 
@@ -17,12 +18,16 @@ class CardBridgeMessage {
     required this.type,
     this.voiceId,
     this.cardId,
+    this.text,
+    this.lang,
     this.payload = const {},
   });
 
   final CardBridgeEventType type;
   final String? voiceId;
   final String? cardId;
+  final String? text;
+  final String? lang;
   final Map<String, dynamic> payload;
 
   static CardBridgeMessage parse(String raw) {
@@ -39,6 +44,7 @@ class CardBridgeMessage {
         'complete' => CardBridgeEventType.complete,
         'lock_swipe' => CardBridgeEventType.lockSwipe,
         'unlock_swipe' => CardBridgeEventType.unlockSwipe,
+        'interaction' => CardBridgeEventType.interaction,
         _ => CardBridgeEventType.unknown,
       };
 
@@ -46,6 +52,8 @@ class CardBridgeMessage {
         type: type,
         voiceId: decoded['id']?.toString(),
         cardId: decoded['cardId']?.toString(),
+        text: decoded['text']?.toString(),
+        lang: decoded['lang']?.toString(),
         payload: decoded,
       );
     } catch (_) {

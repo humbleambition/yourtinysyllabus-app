@@ -287,6 +287,20 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
     }
   }
 
+  Future<void> _setApprovalStatus(
+    ParentStudioCardManifest card,
+    FamilyCardApprovalStatus status,
+  ) async {
+    await widget.repository.updateCardMetadata(
+      card.copyWith(
+        approvalStatus: status,
+        playedCount: status == FamilyCardApprovalStatus.approved ? 0 : card.playedCount,
+      ),
+    );
+    await _reloadCards();
+    widget.onCardsChanged?.call();
+  }
+
   Future<void> _deleteCard(ParentStudioCardManifest card) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -321,6 +335,12 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
     final capMb = (widget.repository.capBytes / (1024 * 1024)).round();
     final usage = widget.repository.usageFraction;
     final nearCap = usage >= 0.85;
+    final pendingCards = _cards
+        .where((c) => c.approvalStatus == FamilyCardApprovalStatus.pendingReview)
+        .toList();
+    final feedAndArchivedCards = _cards
+        .where((c) => c.approvalStatus != FamilyCardApprovalStatus.pendingReview)
+        .toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -431,6 +451,61 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
         ),
         const SizedBox(height: 20),
 
+        if (pendingCards.isNotEmpty) ...[
+          const Text(
+            'Needs Parent Review',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          ...pendingCards.map((card) {
+            return Card(
+              color: const Color(0xFFFFFBEB),
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                leading: Icon(
+                  card.type == StudioCardType.photo
+                      ? Icons.photo_rounded
+                      : Icons.videocam_rounded,
+                  color: const Color(0xFFD97706),
+                ),
+                title: Text(
+                  card.title.isEmpty ? 'Family Upload' : card.title,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text('For ${_recipientSummary(card)} · Pending review'),
+                trailing: Wrap(
+                  spacing: 4,
+                  children: [
+                    if (widget.onPreviewCard != null)
+                      IconButton(
+                        tooltip: 'Preview',
+                        icon: const Icon(Icons.play_circle_outline),
+                        onPressed: () => widget.onPreviewCard!(card),
+                      ),
+                    FilledButton(
+                      key: ValueKey('approve-card-${card.id}'),
+                      onPressed: () => _setApprovalStatus(
+                        card,
+                        FamilyCardApprovalStatus.approved,
+                      ),
+                      child: const Text('Approve'),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete',
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: Color(0xFFDC2626),
+                      ),
+                      onPressed: () => _deleteCard(card),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 12),
+        ],
+
         if (_loading)
           const Center(
             child: Padding(
@@ -438,7 +513,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
               child: CircularProgressIndicator(),
             ),
           )
-        else if (_cards.isEmpty)
+        else if (feedAndArchivedCards.isEmpty && pendingCards.isEmpty)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(28),
@@ -468,7 +543,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: _cards.length,
+            itemCount: feedAndArchivedCards.length,
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 260,
               mainAxisSpacing: 12,
@@ -476,9 +551,11 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
               childAspectRatio: 0.72,
             ),
             itemBuilder: (context, index) {
-              final card = _cards[index];
+              final card = feedAndArchivedCards[index];
               final mediaFile = widget.repository.mediaFileForCard(card);
               final isPhoto = card.type == StudioCardType.photo;
+              final isArchived =
+                  card.approvalStatus == FamilyCardApprovalStatus.archived;
 
               return Card(
                 clipBehavior: Clip.antiAlias,
@@ -533,7 +610,30 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                               ),
                             ),
                           ),
-                          if (card.peekabooEnabled || card.hotspots.isNotEmpty)
+                          if (isArchived)
+                            Positioned(
+                              bottom: 8,
+                              left: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF475569),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'Archived',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (card.peekabooEnabled || card.hotspots.isNotEmpty)
                             Positioned(
                               top: 8,
                               right: 8,
@@ -608,6 +708,16 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                             tooltip: 'Export .ytscard',
                             onPressed: () => _exportCard(card),
                           ),
+                          if (isArchived)
+                            IconButton(
+                              key: ValueKey('unarchive-card-${card.id}'),
+                              icon: const Icon(Icons.replay_rounded, size: 20),
+                              tooltip: 'Put Back in Feed',
+                              onPressed: () => _setApprovalStatus(
+                                card,
+                                FamilyCardApprovalStatus.approved,
+                              ),
+                            ),
                           IconButton(
                             icon: const Icon(
                               Icons.delete_outline,

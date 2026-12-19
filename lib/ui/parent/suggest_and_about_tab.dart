@@ -68,71 +68,16 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
 
   Future<void> _showExportImportDialog() async {
     final exported = widget.stateStore.exportBackupJson(widget.settings);
-    final importController = TextEditingController();
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Local Backup (Export / Import)'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: exported));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Backup JSON copied to clipboard')),
-                  );
-                },
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('Copy Backup JSON'),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Or paste backup JSON below to restore:',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: importController,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  hintText: '{ "schemaVersion": 1, ... }',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Close'),
-          ),
-          FilledButton(
-            onPressed: () {
-              try {
-                final restored =
-                    widget.stateStore.importBackupJson(importController.text);
-                widget.onSettingsChanged(restored);
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Local backup restored!')),
-                );
-              } catch (_) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Invalid backup JSON')),
-                );
-              }
-            },
-            child: const Text('Import'),
-          ),
-        ],
+      builder: (_) => _ExportImportBackupDialog(
+        exportedJson: exported,
+        stateStore: widget.stateStore,
+        onRestored: widget.onSettingsChanged,
+        parentMessenger: ScaffoldMessenger.maybeOf(context),
       ),
     );
-    importController.dispose();
   }
 
   void _showInfoDialog(String title, String body) {
@@ -328,6 +273,102 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Modal dialog for copying or importing an offline JSON backup.
+///
+/// Owns its [TextEditingController] so disposal waits until the dialog route
+/// finishes animating out.
+class _ExportImportBackupDialog extends StatefulWidget {
+  const _ExportImportBackupDialog({
+    required this.exportedJson,
+    required this.stateStore,
+    required this.onRestored,
+    required this.parentMessenger,
+  });
+
+  final String exportedJson;
+  final AppStateStore stateStore;
+  final void Function(AppSettings updated) onRestored;
+  final ScaffoldMessengerState? parentMessenger;
+
+  @override
+  State<_ExportImportBackupDialog> createState() =>
+      _ExportImportBackupDialogState();
+}
+
+class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
+  final TextEditingController _importController = TextEditingController();
+
+  @override
+  void dispose() {
+    _importController.dispose();
+    super.dispose();
+  }
+
+  void _showSnack(String message) {
+    final messenger =
+        widget.parentMessenger ?? ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Local Backup (Export / Import)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: widget.exportedJson));
+                _showSnack('Backup JSON copied to clipboard');
+              },
+              icon: const Icon(Icons.copy_rounded),
+              label: const Text('Copy Backup JSON'),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Or paste backup JSON below to restore:',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _importController,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                hintText: '{ "schemaVersion": 1, ... }',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () {
+            try {
+              final restored = widget.stateStore.importBackupJson(
+                _importController.text,
+              );
+              widget.onRestored(restored);
+              Navigator.of(context).pop();
+              _showSnack('Local backup restored!');
+            } catch (_) {
+              _showSnack('Invalid backup JSON');
+            }
+          },
+          child: const Text('Import'),
         ),
       ],
     );

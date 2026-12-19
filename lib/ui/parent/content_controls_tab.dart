@@ -13,12 +13,14 @@ class ContentControlsTab extends StatelessWidget {
     required this.profile,
     required this.onSettingsChanged,
     required this.onProfileChanged,
+    this.availableTopics = const <String>{},
   });
 
   final AppSettings settings;
   final KidProfile profile;
   final void Function(AppSettings updated) onSettingsChanged;
   final void Function(KidProfile updated) onProfileChanged;
+  final Set<String> availableTopics;
 
   static const Map<String, String> _topicLabels = {
     'colors': 'Colors',
@@ -27,7 +29,27 @@ class ContentControlsTab extends StatelessWidget {
     'motor_skills': 'Fine Motor & Drag Games',
     'nature': 'Nature',
     'music': 'Music & Rhythm',
+    'safety': 'Safety & Everyday Skills',
   };
+
+  static String _formatTopicTitle(String key) {
+    final preset = _topicLabels[key];
+    if (preset != null) return preset;
+    return key
+        .split(RegExp(r'[_\s-]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+  }
+
+  List<String> _orderedTopics() {
+    final extras = <String>{
+      ...availableTopics,
+      ...profile.enabledTopics,
+    }.where((t) => t.trim().isNotEmpty && !_topicLabels.containsKey(t)).toList()
+      ..sort();
+    return [..._topicLabels.keys, ...extras];
+  }
 
   void _updateWeight(String lang, double value) {
     final next = Map<String, double>.from(profile.languageWeights);
@@ -40,6 +62,9 @@ class ContentControlsTab extends StatelessWidget {
     final enWeight = profile.languageWeights['en'] ?? 0;
     final zhWeight = profile.languageWeights['zh-TW'] ?? 0;
     final esWeight = profile.languageWeights['es'] ?? 0;
+    final allLanguagesOff = profile.activeLanguages.isEmpty;
+    final allTopicsOff = profile.enabledTopics.isEmpty;
+    final orderedTopics = _orderedTopics();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -82,6 +107,19 @@ class ContentControlsTab extends StatelessWidget {
                   value: esWeight,
                   onChanged: (v) => _updateWeight('es', v),
                 ),
+                if (allLanguagesOff)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Turn on at least one language above so cards can play in the feed.',
+                      key: ValueKey('controls-no-language-warning'),
+                      style: TextStyle(
+                        color: Color(0xFFDC2626),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -94,22 +132,38 @@ class ContentControlsTab extends StatelessWidget {
         const SizedBox(height: 8),
         Card(
           child: Column(
-            children: _topicLabels.entries.map((entry) {
-              final enabled = profile.enabledTopics.contains(entry.key);
-              return SwitchListTile(
-                title: Text(entry.value),
-                value: enabled,
-                onChanged: (v) {
-                  final next = Set<String>.from(profile.enabledTopics);
-                  if (v) {
-                    next.add(entry.key);
-                  } else {
-                    next.remove(entry.key);
-                  }
-                  onProfileChanged(profile.copyWith(enabledTopics: next));
-                },
-              );
-            }).toList(),
+            children: [
+              ...orderedTopics.map((topicKey) {
+                final enabled = profile.enabledTopics.contains(topicKey);
+                return SwitchListTile(
+                  key: ValueKey('topic-switch-$topicKey'),
+                  title: Text(_formatTopicTitle(topicKey)),
+                  value: enabled,
+                  onChanged: (v) {
+                    final next = Set<String>.from(profile.enabledTopics);
+                    if (v) {
+                      next.add(topicKey);
+                    } else {
+                      next.remove(topicKey);
+                    }
+                    onProfileChanged(profile.copyWith(enabledTopics: next));
+                  },
+                );
+              }),
+              if (allTopicsOff)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Text(
+                    'Turn on at least one topic so cards appear in the feed.',
+                    key: ValueKey('controls-no-topic-warning'),
+                    style: TextStyle(
+                      color: Color(0xFFDC2626),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 20),
@@ -217,6 +271,22 @@ class ContentControlsTab extends StatelessWidget {
                       ),
                     );
                   }).toList(),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const ValueKey('allow-cellular-library-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Allow Mobile Data for Library Packs',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Off by default: new library cards only prefetch on Wi-Fi; offline/cellular cycles through cached cards.',
+                  ),
+                  value: settings.allowCellularLibraryDownloads,
+                  onChanged: (v) => onSettingsChanged(
+                    settings.copyWith(allowCellularLibraryDownloads: v),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 const Text(

@@ -13,7 +13,16 @@
       padding: 40px 24px 48px; color: #1E3A8A;
     }
     .badge { background: rgba(255,255,255,0.88); padding: 8px 18px; border-radius: 999px; font-weight: 700; font-size: 16px; }
-    h1 { font-size: 30px; text-align: center; margin: 10px 0; }
+    h1 { font-size: 30px; text-align: center; margin: 10px 0; line-height: 1.35; }
+    .k-word {
+      display: inline-block; padding: 2px 6px; margin: 0 2px; border-radius: 10px;
+      transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+    }
+    .k-word.is-active {
+      background: #1E3A8A; color: #FFFFFF; transform: scale(1.08);
+      box-shadow: 0 4px 12px rgba(30,58,138,0.28);
+    }
+    .k-word.is-spoken { background: rgba(30,58,138,0.12); }
     .apples { font-size: 48px; letter-spacing: 8px; margin: 8px 0; }
     .nums { display: flex; gap: 18px; }
     .num-btn {
@@ -30,7 +39,11 @@
 <body>
   <div class="badge">Números · Español</div>
   <div style="text-align:center">
-    <h1>¿Cuántas manzanas hay?</h1>
+    <h1 id="headline">
+      <span class="k-word" data-word="0">¿Cuántas</span>
+      <span class="k-word" data-word="1">manzanas</span>
+      <span class="k-word" data-word="2">hay?</span>
+    </h1>
     <div class="apples">🍎 🍎 🍎</div>
     <div id="status" class="status"></div>
   </div>
@@ -42,6 +55,9 @@
   <div class="hint">Desliza hacia arriba</div>
 
   <script type="module">
+    let karaokeFallbackTimer = null;
+    let nativeKaraokeSeen = false;
+
     function send(type, payload = {}) {
       const msg = JSON.stringify({ type, ...payload });
       if (window.YtsBridge && typeof window.YtsBridge.postMessage === 'function') {
@@ -49,9 +65,68 @@
       }
     }
 
+    function clearKaraoke() {
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      document.querySelectorAll('#headline .k-word').forEach((el) => {
+        el.classList.remove('is-active', 'is-spoken');
+      });
+    }
+
+    function applyKaraokeIndex(idx, isDone) {
+      const words = document.querySelectorAll('#headline .k-word');
+      if (isDone) {
+        clearKaraoke();
+        return;
+      }
+      words.forEach((el, i) => {
+        el.classList.toggle('is-active', i === idx);
+        el.classList.toggle('is-spoken', i < idx);
+      });
+    }
+
+    function startLocalKaraokeFallback() {
+      clearKaraoke();
+      nativeKaraokeSeen = false;
+      const words = document.querySelectorAll('#headline .k-word');
+      if (words.length === 0) return;
+      let step = 0;
+      applyKaraokeIndex(0, false);
+      karaokeFallbackTimer = setInterval(() => {
+        if (nativeKaraokeSeen) {
+          clearInterval(karaokeFallbackTimer);
+          karaokeFallbackTimer = null;
+          return;
+        }
+        step++;
+        if (step >= words.length) {
+          clearKaraoke();
+        } else {
+          applyKaraokeIndex(step, false);
+        }
+      }, 450);
+    }
+
+    window.ytsOnKaraokeProgress = (detail) => {
+      if (!detail) return;
+      nativeKaraokeSeen = true;
+      if (karaokeFallbackTimer) {
+        clearInterval(karaokeFallbackTimer);
+        karaokeFallbackTimer = null;
+      }
+      if (detail.voiceId === 'es_three_prompt') {
+        applyKaraokeIndex(detail.tokenIndex, !!detail.isDone);
+      } else if (detail.isDone) {
+        clearKaraoke();
+      }
+    };
+
     const status = document.getElementById('status');
     document.querySelectorAll('.num-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        send('interaction');
         if (btn.dataset.num === '3') {
           btn.classList.add('win');
           status.textContent = '¡Muy bien! ¡Tres!';
@@ -64,8 +139,15 @@
       });
     });
 
-    window.ytsOnActive = () => { send('play_voice', { id: 'es_three_prompt' }); };
-    window.ytsOnInactive = () => {};
+    window.ytsOnActive = () => {
+      startLocalKaraokeFallback();
+      send('play_voice', { id: 'es_three_prompt' });
+    };
+    window.ytsOnInactive = clearKaraoke;
+    window.addEventListener('yts:pause', clearKaraoke);
+    window.addEventListener('yts:idle', (e) => {
+      if (e && e.detail && e.detail.state === 'asleep') clearKaraoke();
+    });
     send('ready', { cardId: 'card_es_numbers', lang: 'es' });
   </script>
 </body>

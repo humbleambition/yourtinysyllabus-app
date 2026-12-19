@@ -23,7 +23,8 @@ class OnboardingFlow extends StatefulWidget {
 class _OnboardingFlowState extends State<OnboardingFlow> {
   static const List<String> _avatars = ['🦊', '🐼', '🦁', '🐰', '🐻', '🦉'];
 
-  int _step = 0;
+  // -1 = Setup Mode Chooser ("Parent / Child Setup" vs "I Was Invited to Share Family Moments")
+  int _step = -1;
   final TextEditingController _nameController = TextEditingController();
   String _selectedAvatar = '🦊';
   DateTime _birthday = DateTime(DateTime.now().year - 4, 6, 15);
@@ -76,6 +77,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   @override
   Widget build(BuildContext context) {
+    if (_step < 0) {
+      return _buildModeChooserScreen();
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
@@ -113,17 +118,16 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  if (_step > 0)
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => setState(() => _step -= 1),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: const Text('Back'),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _step -= 1),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
                       ),
+                      child: const Text('Back'),
                     ),
-                  if (_step > 0) const SizedBox(width: 12),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     flex: 2,
                     child: FilledButton(
@@ -148,6 +152,146 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeChooserScreen() {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 12),
+              const Text(
+                'Welcome to\nYour Tiny Syllabus',
+                style: TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w900,
+                  height: 1.2,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '100% offline-first, ad-free, and private. Choose how you are using this device:',
+                style: TextStyle(fontSize: 15, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 24),
+              Card(
+                elevation: 0,
+                color: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: Color(0xFF4F46E5), width: 2),
+                ),
+                child: InkWell(
+                  key: const ValueKey('onboarding-parent-setup-btn'),
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => setState(() => _step = 0),
+                  child: const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              backgroundColor: Color(0xFFE0E7FF),
+                              child: Icon(
+                                Icons.child_care_rounded,
+                                color: Color(0xFF4F46E5),
+                              ),
+                            ),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Parent / Child Setup',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                            Icon(Icons.arrow_forward_rounded,
+                                color: Color(0xFF4F46E5)),
+                          ],
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'Set up a child profile, offline learning packs, languages, and optional private family cloud sync.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (widget.onJoinContributor != null)
+                Card(
+                  elevation: 0,
+                  color: const Color(0xFFF0FDF4),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: const BorderSide(color: Color(0xFF16A34A), width: 1.5),
+                  ),
+                  child: InkWell(
+                    key: const ValueKey('onboarding-join-contributor-btn'),
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: widget.onJoinContributor,
+                    child: const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              CircleAvatar(
+                                backgroundColor: Color(0xFFDCFCE7),
+                                child: Icon(
+                                  Icons.volunteer_activism_rounded,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  'I Was Invited to Share Family Moments',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF14532D),
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.arrow_forward_rounded,
+                                  color: Color(0xFF15803D)),
+                            ],
+                          ),
+                          SizedBox(height: 10),
+                          Text(
+                            'Skip the kid feed and open Contributor Studio. Paste your family folder invite link to send birthday wishes, photos, or short clips straight to their private cloud drive.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF166534),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

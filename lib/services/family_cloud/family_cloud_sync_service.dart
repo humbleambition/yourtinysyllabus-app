@@ -188,6 +188,9 @@ class FamilyCloudSyncService {
     bool forceCellular = false,
     bool uploadLocalCards = true,
     bool autoOffloadEnabled = true,
+    bool autoApproveFamilyUploads = true,
+    String? targetProfileId,
+    String? sourceFolderId,
     Future<List<String>> Function(int neededBytes)? beforeDownloadEvict,
     DateTime? now,
   }) async {
@@ -213,10 +216,17 @@ class FamilyCloudSyncService {
     // Step 1: Upload local cards not yet synced + retry pending uploads.
     if (uploadLocalCards) {
       final localCards = await repository.listCards();
+      final localMap = {for (final c in localCards) c.id: c};
       final toUpload = <String>{
-        ..._pendingUploadIds,
+        for (final pendingId in _pendingUploadIds)
+          if (targetProfileId == null ||
+              (localMap[pendingId]?.recipientProfileIds.contains(targetProfileId) ?? false))
+            pendingId,
         for (final card in localCards)
-          if (!_syncedCards.containsKey(card.id)) card.id,
+          if (!_syncedCards.containsKey(card.id) &&
+              (targetProfileId == null ||
+                  card.recipientProfileIds.contains(targetProfileId)))
+            card.id,
       };
 
       for (final cardId in toUpload) {
@@ -277,7 +287,8 @@ class FamilyCloudSyncService {
         final unpacked = YtsCardBundler.unpackFromZipBytes(zipBytes);
 
         // Respect recipient_profile_ids for this device if provided.
-        if (deviceProfileIds != null &&
+        if (targetProfileId == null &&
+            deviceProfileIds != null &&
             deviceProfileIds.isNotEmpty &&
             !_matchesAnyProfile(unpacked.manifest, deviceProfileIds)) {
           _syncedCards[entry.cardId] = SyncedCardMeta(
@@ -309,7 +320,23 @@ class FamilyCloudSyncService {
           }
         }
 
-        await repository.importYtsCardBytes(zipBytes, now: timestamp);
+        final imported =
+            await repository.importYtsCardBytes(zipBytes, now: timestamp);
+        final updatedRecipients = targetProfileId != null
+            ? <String>[targetProfileId]
+            : imported.recipientProfileIds;
+        await repository.updateCardMetadata(
+          imported.copyWith(
+            recipientProfileIds: updatedRecipients,
+            receivedAt: timestamp,
+            uploadedByContributor: true,
+            approvalStatus: autoApproveFamilyUploads
+                ? FamilyCardApprovalStatus.approved
+                : FamilyCardApprovalStatus.pendingReview,
+            sourceFolderId: sourceFolderId,
+          ),
+          now: timestamp,
+        );
         _syncedCards[entry.cardId] = SyncedCardMeta(
           cardId: entry.cardId,
           etag: entry.etag,

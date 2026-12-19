@@ -13,6 +13,10 @@ List<int> _makeLibraryZip(String html, int padBytes) {
   final archive = Archive();
   final htmlBytes = utf8.encode(html);
   archive.addFile(ArchiveFile('index.html', htmlBytes.length, htmlBytes));
+  final manifestBytes = utf8.encode(jsonEncode({'state': 'library'}));
+  archive.addFile(
+    ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
+  );
   if (padBytes > 0) {
     final pad = List<int>.filled(padBytes, 65);
     archive.addFile(ArchiveFile('data.bin', pad.length, pad));
@@ -30,7 +34,10 @@ void main() {
         createdAt: DateTime.utc(2026, 12, 5, 10, 0),
         recipientProfileIds: const ['kid_a', 'kid_b'],
         mediaFile: 'media.jpg',
-        crop: const PhotoCropConfig(rotationQuarterTurns: 1, fitMode: 'contain'),
+        crop: const PhotoCropConfig(
+          rotationQuarterTurns: 1,
+          fitMode: 'contain',
+        ),
         hotspots: const [
           PhotoHotspot(
             id: 'h1',

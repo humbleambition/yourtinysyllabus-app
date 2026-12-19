@@ -1,0 +1,202 @@
+import '../../models/learning_card.dart';
+
+/// Checks a set of exported library packs against the export rules the app
+/// relies on (`docs/vps-packs-and-family-sync.md` 1.5 and 1.5b):
+///
+/// - every series episode carries `series_total` (or `series.total`), and the
+///   episodes of one series agree on it and fit inside it;
+/// - every rung a card `needs` is carried by a card in the same pack or in a
+///   pack listed earlier in `index.json`;
+/// - ages ([checkAgeSets]): an `age_set` is whole years 2 to 8 with no gap,
+///   the legacy `age_range` / `min_age` / `max_age` agree with it, every card
+///   says its ages one way or the other, and every episode of one series
+///   carries the same ages (content G-AGESET-1, G-AGESET-2, G-LEVEL-1).
+///
+/// Works on the raw manifest JSON, so a missing field is seen as missing
+/// (the app's own parser fills a missing `series_total` in as a defence).
+/// Used by `dart run tool/level_counts.dart <packs root>` and by tests; the
+/// pack exporter should run the same checks before it publishes.
+class PackCheckProblem {
+  const PackCheckProblem(this.packId, this.cardId, this.message);
+
+  final String packId;
+  final String cardId;
+  final String message;
+
+  @override
+  String toString() => '$packId/$cardId: $message';
+}
+
+/// [packsInIndexOrder] is each pack's id with its manifest `cards` list, in the
+/// order `index.json` lists them. Only approved (`state == "library"`) cards
+/// count, as only those reach a child.
+List<PackCheckProblem> checkPacks(
+  List<({String packId, List<Map<String, dynamic>> cards})> packsInIndexOrder,
+) {
+  final problems = <PackCheckProblem>[
+    ...checkAgeSets([
+      for (final pack in packsInIndexOrder)
+        for (final card in pack.cards)
+          if (_approved(card)) (packId: pack.packId, card: card),
+    ]),
+  ];
+  final rungsSoFar = <String>{};
+  final seriesTotals = <String, int>{};
+  final allRungs = <String>{
+    for (final pack in packsInIndexOrder)
+      for (final card in pack.cards)
+        if (_approved(card) && _rungId(card) != null) _rungId(card)!,
+  };
+
+  for (final pack in packsInIndexOrder) {
+    final approved = pack.cards.where(_approved).toList();
+    for (final card in approved) {
+      final rung = _rungId(card);
+      if (rung != null) rungsSoFar.add(rung);
+    }
+    for (final card in approved) {
+      final id = (card['id'] ?? '?').toString();
+
+      final series = _series(card);
+      if (series.id != null) {
+        if (series.total == null) {
+          problems.add(PackCheckProblem(pack.packId, id,
+              'series "${series.id}" episode has no series_total'));
+        } else {
+          final seen = seriesTotals[series.id!];
+          if (seen != null && seen != series.total) {
+            problems.add(PackCheckProblem(pack.packId, id,
+                'series "${series.id}" series_total ${series.total} differs from $seen'));
+          }
+          seriesTotals[series.id!] ??= series.total!;
+          if (series.index != null &&
+              (series.index! < 1 || series.index! > series.total!)) {
+            problems.add(PackCheckProblem(pack.packId, id,
+                'series_index ${series.index} is outside 1..${series.total}'));
+          }
+        }
+      }
+
+      for (final need in _needs(card)) {
+        if (rungsSoFar.contains(need)) continue;
+        problems.add(PackCheckProblem(
+          pack.packId,
+          id,
+          allRungs.contains(need)
+              ? 'needs rung "$need", which only ships in a later pack'
+              : 'needs rung "$need", which no pack ships',
+        ));
+      }
+    }
+  }
+  return problems;
+}
+
+/// Age checks for any list of approved cards (a pack manifest, a ledger
+/// folder, `library.json`); [packId] only labels the problem.
+///
+/// The app itself never fails on these: a set with a gap is ignored in favour
+/// of the legacy fields, a card with no ages is offered from 2 to 8, and a
+/// series with mixed ages plays only at the ages all its episodes share. Each
+/// of those is a quiet loss, so the exporter should stop on them.
+List<PackCheckProblem> checkAgeSets(
+  List<({String packId, Map<String, dynamic> card})> cards, {
+  int minAge = 2,
+  int maxAge = 8,
+}) {
+  final problems = <PackCheckProblem>[];
+  final seriesAges = <String, ({String ages, String cardId})>{};
+
+  for (final entry in cards) {
+    final card = entry.card;
+    final id = (card['id'] ?? '?').toString();
+    void problem(String message) =>
+        problems.add(PackCheckProblem(entry.packId, id, message));
+
+    final rawSet = card['age_set'] ?? card['ageSet'];
+    final hasLegacy = card['age_range'] != null ||
+        card['min_age'] != null ||
+        card['max_age'] != null ||
+        card['minAge'] != null ||
+        card['maxAge'] != null;
+    List<int>? goodSet;
+    if (rawSet != null) {
+      final parsed = LearningCard.parseAgeSet(rawSet);
+      if (parsed == null) {
+        problem('age_set $rawSet is not a list of whole years');
+      } else if (parsed.first < minAge || parsed.last > maxAge) {
+        problem('age_set $parsed goes outside $minAge to $maxAge');
+      } else if (!LearningCard.isContiguous(parsed)) {
+        problem('age_set $parsed has a gap');
+      } else {
+        goodSet = parsed;
+      }
+    } else if (!hasLegacy) {
+      problem('has no age_set, age_range or min_age/max_age '
+          '(the app would offer it to every age $minAge to $maxAge)');
+    }
+
+    if (goodSet != null) {
+      final range = LearningCard.parseAgeRange(card['age_range']);
+      if (card['age_range'] != null &&
+          (range == null ||
+              range.$1 != goodSet.first ||
+              range.$2 != goodSet.last)) {
+        problem('age_range "${card['age_range']}" does not match '
+            'age_set $goodSet');
+      }
+      final lo = card['min_age'] ?? card['minAge'];
+      final hi = card['max_age'] ?? card['maxAge'];
+      if ((lo is num && lo.toInt() != goodSet.first) ||
+          (hi is num && hi.toInt() != goodSet.last)) {
+        problem('min_age/max_age $lo-$hi do not match age_set $goodSet');
+      }
+    }
+
+    final series = _series(card);
+    if (series.id != null) {
+      final ages = LearningCard.parseAges(card);
+      final text = [for (var a = ages.min; a <= ages.max; a++) a].join('-');
+      final first = seriesAges[series.id!];
+      if (first == null) {
+        seriesAges[series.id!] = (ages: text, cardId: id);
+      } else if (first.ages != text) {
+        problem('series "${series.id}" ages $text differ from '
+            '${first.ages} on ${first.cardId} (one series, one age set)');
+      }
+    }
+  }
+  return problems;
+}
+
+bool _approved(Map<String, dynamic> card) => card['state'] == 'library';
+
+String? _rungId(Map<String, dynamic> card) {
+  final ladder = card['ladder'];
+  final id = ladder is Map ? ladder['id']?.toString().trim() : null;
+  return (id == null || id.isEmpty) ? null : id;
+}
+
+List<String> _needs(Map<String, dynamic> card) {
+  final ladder = card['ladder'];
+  final needs = ladder is Map ? ladder['needs'] : null;
+  if (needs is! List) return const [];
+  return [
+    for (final n in needs)
+      if (n.toString().trim().isNotEmpty) n.toString().trim(),
+  ];
+}
+
+({String? id, int? index, int? total}) _series(Map<String, dynamic> card) {
+  String? id = card['series_id']?.toString();
+  int? index = (card['series_index'] as num?)?.toInt();
+  int? total = (card['series_total'] as num?)?.toInt();
+  final raw = card['series'];
+  if (raw is Map) {
+    id ??= raw['id']?.toString();
+    index ??= (raw['order'] as num?)?.toInt() ?? (raw['index'] as num?)?.toInt();
+    total ??= (raw['total'] as num?)?.toInt();
+  }
+  if (id != null && id.trim().isEmpty) id = null;
+  return (id: id?.trim(), index: index, total: total);
+}

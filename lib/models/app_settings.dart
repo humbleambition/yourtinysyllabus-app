@@ -41,8 +41,11 @@ class AppSettings {
     this.contributorMode = false,
     this.autoOffloadBucket2 = true,
     this.familyCloudConfig = const FamilyCloudConfig(),
+    this.familyPlaybackSettings = const FamilyPlaybackSettings(),
     this.contributorKidRoster = const [],
     this.suggestionWebhookUrl = '',
+    this.allowCellularLibraryDownloads = false,
+    this.libraryPacksBaseUrl = 'https://yourtinysyllabus.app/packs',
   });
 
   final List<KidProfile> profiles;
@@ -56,8 +59,11 @@ class AppSettings {
   final bool contributorMode;
   final bool autoOffloadBucket2;
   final FamilyCloudConfig familyCloudConfig;
+  final FamilyPlaybackSettings familyPlaybackSettings;
   final List<FamilyKidRosterEntry> contributorKidRoster;
   final String suggestionWebhookUrl;
+  final bool allowCellularLibraryDownloads;
+  final String libraryPacksBaseUrl;
 
   int get parentStudioCapBytes => parentStudioCapMb * 1024 * 1024;
 
@@ -105,8 +111,11 @@ class AppSettings {
     bool? contributorMode,
     bool? autoOffloadBucket2,
     FamilyCloudConfig? familyCloudConfig,
+    FamilyPlaybackSettings? familyPlaybackSettings,
     List<FamilyKidRosterEntry>? contributorKidRoster,
     String? suggestionWebhookUrl,
+    bool? allowCellularLibraryDownloads,
+    String? libraryPacksBaseUrl,
   }) {
     return AppSettings(
       profiles: profiles ?? this.profiles,
@@ -120,13 +129,18 @@ class AppSettings {
       contributorMode: contributorMode ?? this.contributorMode,
       autoOffloadBucket2: autoOffloadBucket2 ?? this.autoOffloadBucket2,
       familyCloudConfig: familyCloudConfig ?? this.familyCloudConfig,
+      familyPlaybackSettings:
+          familyPlaybackSettings ?? this.familyPlaybackSettings,
       contributorKidRoster: contributorKidRoster ?? this.contributorKidRoster,
       suggestionWebhookUrl: suggestionWebhookUrl ?? this.suggestionWebhookUrl,
+      allowCellularLibraryDownloads:
+          allowCellularLibraryDownloads ?? this.allowCellularLibraryDownloads,
+      libraryPacksBaseUrl: libraryPacksBaseUrl ?? this.libraryPacksBaseUrl,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'schemaVersion': 2,
+        'schemaVersion': 3,
         'profiles': profiles.map((p) => p.toJson()).toList(),
         'activeProfileId': activeProfileId,
         'onboardingCompleted': onboardingCompleted,
@@ -138,9 +152,12 @@ class AppSettings {
         'contributorMode': contributorMode,
         'autoOffloadBucket2': autoOffloadBucket2,
         'familyCloudConfig': familyCloudConfig.toJson(),
+        'familyPlaybackSettings': familyPlaybackSettings.toJson(),
         'contributorKidRoster':
             contributorKidRoster.map((k) => k.toJson()).toList(),
         'suggestionWebhookUrl': suggestionWebhookUrl,
+        'allowCellularLibraryDownloads': allowCellularLibraryDownloads,
+        'libraryPacksBaseUrl': libraryPacksBaseUrl,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -160,6 +177,11 @@ class AppSettings {
     final cloudConfig = rawCloud is Map<String, dynamic>
         ? FamilyCloudConfig.fromJson(rawCloud)
         : const FamilyCloudConfig();
+
+    final rawPlayback = json['familyPlaybackSettings'];
+    final playbackSettings = rawPlayback is Map<String, dynamic>
+        ? FamilyPlaybackSettings.fromJson(rawPlayback)
+        : const FamilyPlaybackSettings();
 
     StartOnMode parseStartMode(String? v) => StartOnMode.values.firstWhere(
           (e) => e.name == v,
@@ -190,8 +212,14 @@ class AppSettings {
       contributorMode: (json['contributorMode'] as bool?) ?? false,
       autoOffloadBucket2: (json['autoOffloadBucket2'] as bool?) ?? true,
       familyCloudConfig: cloudConfig,
+      familyPlaybackSettings: playbackSettings,
       contributorKidRoster: roster,
       suggestionWebhookUrl: (json['suggestionWebhookUrl'] ?? '').toString(),
+      allowCellularLibraryDownloads:
+          (json['allowCellularLibraryDownloads'] as bool?) ?? false,
+      libraryPacksBaseUrl: (json['libraryPacksBaseUrl'] ??
+              'https://yourtinysyllabus.app/packs')
+          .toString(),
     );
   }
 }

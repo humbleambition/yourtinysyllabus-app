@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'card_bridge.dart';
+import 'karaoke_highlighter.dart';
 import 'voice_player.dart';
 import 'webview_card_pool.dart';
 
@@ -15,17 +16,23 @@ class CardFeedView extends StatefulWidget {
     super.key,
     required this.items,
     required this.voicePlayer,
+    this.allowedServerPort,
     this.onCardViewed,
     this.onCardCompleted,
     this.onCardEvent,
+    this.onUserActivity,
+    this.onNearEnd,
     this.onControllerReady,
   });
 
   final List<FeedCardItem> items;
   final VoicePlayer voicePlayer;
+  final int? allowedServerPort;
   final void Function(FeedCardItem item, int index)? onCardViewed;
   final void Function(FeedCardItem item)? onCardCompleted;
   final void Function(FeedCardItem item, CardBridgeMessage message)? onCardEvent;
+  final VoidCallback? onUserActivity;
+  final VoidCallback? onNearEnd;
   final void Function(CardFeedController controller)? onControllerReady;
 
   @override
@@ -37,12 +44,15 @@ class CardFeedController {
   final _CardFeedViewState _state;
 
   Future<void> pauseAllAudio() => _state._pauseAllAudio();
+  Future<void> notifyIdleState(String state) => _state._notifyIdleState(state);
+  Future<void> resumeActiveCard() => _state._resumeActiveCard();
   void jumpToStart() => _state._jumpToStart();
 }
 
 class _CardFeedViewState extends State<CardFeedView> {
   late final PageController _pageController;
   WebViewCardPool? _pool;
+  StreamSubscription<KaraokeHighlightEvent>? _karaokeSub;
   int _currentIndex = 0;
   bool _swipeLocked = false;
 
@@ -51,6 +61,10 @@ class _CardFeedViewState extends State<CardFeedView> {
     super.initState();
     _pageController = PageController();
     _initPoolIfAvailable();
+    _karaokeSub = widget.voicePlayer.karaokeStream.listen((event) {
+      if (!mounted) return;
+      unawaited(_pool?.notifyKaraokeProgress(_currentIndex, event));
+    });
     widget.onControllerReady?.call(CardFeedController._(this));
     if (widget.items.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -62,7 +76,10 @@ class _CardFeedViewState extends State<CardFeedView> {
 
   void _initPoolIfAvailable() {
     if (WebViewPlatform.instance == null) return;
-    _pool = WebViewCardPool(onBridgeMessage: _handleBridgeMessage);
+    _pool = WebViewCardPool(
+      onBridgeMessage: _handleBridgeMessage,
+      allowedPort: widget.allowedServerPort,
+    );
     if (widget.items.isNotEmpty) {
       unawaited(_pool!.syncWindow(0, widget.items));
     }
@@ -72,7 +89,18 @@ class _CardFeedViewState extends State<CardFeedView> {
   void didUpdateWidget(covariant CardFeedView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.items != widget.items && widget.items.isNotEmpty) {
+      final oldItem =
+          (_currentIndex >= 0 && _currentIndex < oldWidget.items.length)
+              ? oldWidget.items[_currentIndex]
+              : null;
       final safeIndex = _currentIndex.clamp(0, widget.items.length - 1);
+      final newItem = widget.items[safeIndex];
+      if (oldItem?.cacheKey != newItem.cacheKey) {
+        _swipeLocked = false;
+      }
+      if (safeIndex != _currentIndex && _pageController.hasClients) {
+        _pageController.jumpToPage(safeIndex);
+      }
       _currentIndex = safeIndex;
       unawaited(_pool?.syncWindow(safeIndex, widget.items));
     }
@@ -80,6 +108,7 @@ class _CardFeedViewState extends State<CardFeedView> {
 
   @override
   void dispose() {
+    unawaited(_karaokeSub?.cancel());
     _pageController.dispose();
     super.dispose();
   }
@@ -87,6 +116,17 @@ class _CardFeedViewState extends State<CardFeedView> {
   Future<void> _pauseAllAudio() async {
     await widget.voicePlayer.stop();
     await _pool?.pauseAllAudio();
+  }
+
+  Future<void> _notifyIdleState(String state) async {
+    if (state == 'asleep') {
+      await widget.voicePlayer.stop();
+    }
+    await _pool?.notifyIdleState(state);
+  }
+
+  Future<void> _resumeActiveCard() async {
+    await _pool?.resumeActivePage();
   }
 
   void _jumpToStart() {
@@ -110,27 +150,41 @@ class _CardFeedViewState extends State<CardFeedView> {
 
     switch (message.type) {
       case CardBridgeEventType.lockSwipe:
+        widget.onUserActivity?.call();
         if (!_swipeLocked) {
           setState(() => _swipeLocked = true);
         }
         break;
       case CardBridgeEventType.unlockSwipe:
+        widget.onUserActivity?.call();
         if (_swipeLocked) {
           setState(() => _swipeLocked = false);
         }
         break;
       case CardBridgeEventType.playVoice:
-        if (pageIndex == _currentIndex && message.voiceId != null) {
-          unawaited(widget.voicePlayer.playVoiceId(message.voiceId!));
+        if (pageIndex == _currentIndex &&
+            (message.voiceId != null ||
+                (message.text != null && message.text!.isNotEmpty))) {
+          unawaited(
+            widget.voicePlayer.playVoiceId(
+              message.voiceId ?? '',
+              fallbackText: message.text,
+              languageCode: message.lang ?? item?.languageCode,
+            ),
+          );
         }
         break;
       case CardBridgeEventType.complete:
+        widget.onUserActivity?.call();
         if (item != null) {
           widget.onCardCompleted?.call(item);
         }
         break;
-      case CardBridgeEventType.ready:
       case CardBridgeEventType.wrongTry:
+      case CardBridgeEventType.interaction:
+        widget.onUserActivity?.call();
+        break;
+      case CardBridgeEventType.ready:
       case CardBridgeEventType.unknown:
         break;
     }
@@ -141,6 +195,7 @@ class _CardFeedViewState extends State<CardFeedView> {
   }
 
   void _onPageChanged(int index) {
+    widget.onUserActivity?.call();
     if (index == _currentIndex) return;
     unawaited(widget.voicePlayer.stop());
     setState(() {
@@ -150,6 +205,9 @@ class _CardFeedViewState extends State<CardFeedView> {
     if (index >= 0 && index < widget.items.length) {
       widget.onCardViewed?.call(widget.items[index], index);
       unawaited(_pool?.syncWindow(index, widget.items));
+      if (index >= widget.items.length - 5) {
+        widget.onNearEnd?.call();
+      }
     }
   }
 

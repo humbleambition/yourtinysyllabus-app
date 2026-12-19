@@ -30,20 +30,439 @@ class FamilyKidRosterEntry {
   }
 }
 
-/// Configuration for "Bring Your Own Family Cloud" (private HTTPS/WebDAV folder).
-/// Zero company servers, zero third-party OAuth SDKs.
+/// Supported private family cloud drive providers (zero company middleman).
+enum FamilyCloudProviderType {
+  googleDrive('Google Drive'),
+  iCloudDrive('iCloud Drive'),
+  oneDrive('OneDrive'),
+  webDav('Private WebDAV');
+
+  const FamilyCloudProviderType(this.displayName);
+  final String displayName;
+}
+
+/// Access policy for child cloud folders: always invite-only collaborator
+/// access (never unauthenticated public-write links).
+enum CloudFolderAccessMode {
+  inviteOnlyCollaborators,
+}
+
+/// Parent setting: how newly pulled family cards enter the child's feed.
+enum FamilyCardDeliveryTiming {
+  sameDayInterspersed,
+  newFamilyBatch,
+  manualParentStudioOnly,
+}
+
+/// Parent setting: what happens after a family card is played.
+enum FamilyCardRepeatBehavior {
+  playOnceThenArchive,
+  keepInRotation,
+}
+
+/// Parent-configurable playback cadence and safety settings for family cards.
+class FamilyPlaybackSettings {
+  const FamilyPlaybackSettings({
+    this.deliveryTiming = FamilyCardDeliveryTiming.sameDayInterspersed,
+    this.repeatBehavior = FamilyCardRepeatBehavior.keepInRotation,
+    this.autoApproveFamilyUploads = true,
+  });
+
+  final FamilyCardDeliveryTiming deliveryTiming;
+  final FamilyCardRepeatBehavior repeatBehavior;
+  final bool autoApproveFamilyUploads;
+
+  FamilyPlaybackSettings copyWith({
+    FamilyCardDeliveryTiming? deliveryTiming,
+    FamilyCardRepeatBehavior? repeatBehavior,
+    bool? autoApproveFamilyUploads,
+  }) {
+    return FamilyPlaybackSettings(
+      deliveryTiming: deliveryTiming ?? this.deliveryTiming,
+      repeatBehavior: repeatBehavior ?? this.repeatBehavior,
+      autoApproveFamilyUploads:
+          autoApproveFamilyUploads ?? this.autoApproveFamilyUploads,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'deliveryTiming': deliveryTiming.name,
+        'repeatBehavior': repeatBehavior.name,
+        'autoApproveFamilyUploads': autoApproveFamilyUploads,
+      };
+
+  factory FamilyPlaybackSettings.fromJson(Map<String, dynamic> json) {
+    final rawTiming = json['deliveryTiming']?.toString();
+    final rawRepeat = json['repeatBehavior']?.toString();
+    return FamilyPlaybackSettings(
+      deliveryTiming: FamilyCardDeliveryTiming.values.firstWhere(
+        (e) => e.name == rawTiming,
+        orElse: () => FamilyCardDeliveryTiming.sameDayInterspersed,
+      ),
+      repeatBehavior: FamilyCardRepeatBehavior.values.firstWhere(
+        (e) => e.name == rawRepeat,
+        orElse: () => FamilyCardRepeatBehavior.keepInRotation,
+      ),
+      autoApproveFamilyUploads:
+          (json['autoApproveFamilyUploads'] as bool?) ?? true,
+    );
+  }
+}
+
+/// Dedicated invite-only cloud folder linked to a single child profile
+/// (e.g. `YourTinySyllabus - Leo`).
+class ChildCloudFolderLink {
+  const ChildCloudFolderLink({
+    required this.profileId,
+    required this.childName,
+    required this.provider,
+    required this.folderId,
+    required this.folderName,
+    required this.folderShareUrl,
+    this.accessMode = CloudFolderAccessMode.inviteOnlyCollaborators,
+    this.accountEmailHint = '',
+    this.connectedAt,
+  });
+
+  final String profileId;
+  final String childName;
+  final FamilyCloudProviderType provider;
+  final String folderId;
+  final String folderName;
+  final String folderShareUrl;
+  final CloudFolderAccessMode accessMode;
+  final String accountEmailHint;
+  final DateTime? connectedAt;
+
+  static String defaultFolderNameForChild(String childName) {
+    final clean = childName.trim();
+    return 'YourTinySyllabus - ${clean.isEmpty ? 'Child' : clean}';
+  }
+
+  static bool _hostMatchesDomain(String host, String domain) {
+    final cleanHost = host.toLowerCase();
+    final cleanDomain = domain.toLowerCase();
+    return cleanHost == cleanDomain || cleanHost.endsWith('.$cleanDomain');
+  }
+
+  /// Validates that [url] uses HTTPS (or loopback/iCloud container for local
+  /// tests) and does NOT contain unauthenticated public-write parameters.
+  static Uri validateInviteOnlyFolderUrl(
+    String url,
+    FamilyCloudProviderType provider,
+  ) {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme) {
+      throw const FormatException('Cloud folder link must be a valid URL');
+    }
+
+    final isLoopback = uri.scheme == 'http' &&
+        (uri.host == '127.0.0.1' || uri.host == 'localhost');
+    final isLocalICloudContainer =
+        provider == FamilyCloudProviderType.iCloudDrive &&
+            (uri.scheme == 'icloud' || uri.scheme == 'file');
+    if (uri.scheme != 'https' && !isLoopback && !isLocalICloudContainer) {
+      throw const FormatException(
+        'Cloud folder link must use HTTPS for privacy and security',
+      );
+    }
+
+    final lower = trimmed.toLowerCase();
+    const forbiddenPublicWriteMarkers = [
+      'public_write=1',
+      'public_write=true',
+      'anonymous=true',
+      'anyone_can_edit=true',
+      'anyone_can_edit=1',
+      'edit=anyone',
+      'usp=public_write',
+    ];
+    for (final marker in forbiddenPublicWriteMarkers) {
+      if (lower.contains(marker)) {
+        throw const FormatException(
+          'Public-write links are blocked. Use invite-only collaborator permissions for family members.',
+        );
+      }
+    }
+    if (lower.contains('type=anyone') && lower.contains('role=writer')) {
+      throw const FormatException(
+        'Public-write links are blocked. Use invite-only collaborator permissions for family members.',
+      );
+    }
+
+    if (!isLoopback && !isLocalICloudContainer) {
+      final host = uri.host.toLowerCase();
+      switch (provider) {
+        case FamilyCloudProviderType.googleDrive:
+          if (!_hostMatchesDomain(host, 'drive.google.com') &&
+              !_hostMatchesDomain(host, 'docs.google.com')) {
+            throw const FormatException(
+              'Expected a Google Drive folder link (drive.google.com)',
+            );
+          }
+          break;
+        case FamilyCloudProviderType.iCloudDrive:
+          if (!_hostMatchesDomain(host, 'icloud.com')) {
+            throw const FormatException(
+              'Expected an iCloud Drive shared folder link (icloud.com)',
+            );
+          }
+          break;
+        case FamilyCloudProviderType.oneDrive:
+          if (!_hostMatchesDomain(host, 'onedrive.live.com') &&
+              !_hostMatchesDomain(host, '1drv.ms') &&
+              !_hostMatchesDomain(host, 'sharepoint.com')) {
+            throw const FormatException(
+              'Expected a OneDrive shared folder link (onedrive.live.com / 1drv.ms)',
+            );
+          }
+          break;
+        case FamilyCloudProviderType.webDav:
+          break;
+      }
+    }
+
+    return uri;
+  }
+
+  /// Generates the `yourtinysyllabus://invite?folder=...` deep link for this child.
+  String buildDeepLink() {
+    final params = <String, String>{
+      'folder': folderShareUrl.trim(),
+      'provider': provider.name,
+      'child': childName,
+      'childId': profileId,
+      'folderId': folderId,
+      'folderName': folderName,
+    };
+    return Uri(
+      scheme: 'yourtinysyllabus',
+      host: 'invite',
+      queryParameters: params,
+    ).toString();
+  }
+
+  /// Generates a ready-to-send WhatsApp/iMessage/email invite message containing
+  /// both the child-specific cloud folder link and the app deep link.
+  String buildShareMessage() {
+    final deepLink = buildDeepLink();
+    return 'Share photos & videos for $childName in Your Tiny Syllabus (${provider.displayName}, invite-only collaborator folder "$folderName"):\n'
+        'Folder link: $folderShareUrl\n'
+        'Open in app: $deepLink\n'
+        'Note: Sign in with your invited ${provider.displayName} account when uploading.';
+  }
+
+  ChildCloudFolderLink copyWith({
+    String? profileId,
+    String? childName,
+    FamilyCloudProviderType? provider,
+    String? folderId,
+    String? folderName,
+    String? folderShareUrl,
+    CloudFolderAccessMode? accessMode,
+    String? accountEmailHint,
+    DateTime? connectedAt,
+  }) {
+    return ChildCloudFolderLink(
+      profileId: profileId ?? this.profileId,
+      childName: childName ?? this.childName,
+      provider: provider ?? this.provider,
+      folderId: folderId ?? this.folderId,
+      folderName: folderName ?? this.folderName,
+      folderShareUrl: folderShareUrl ?? this.folderShareUrl,
+      accessMode: accessMode ?? this.accessMode,
+      accountEmailHint: accountEmailHint ?? this.accountEmailHint,
+      connectedAt: connectedAt ?? this.connectedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'profileId': profileId,
+        'childName': childName,
+        'provider': provider.name,
+        'folderId': folderId,
+        'folderName': folderName,
+        'folderShareUrl': folderShareUrl,
+        'accessMode': accessMode.name,
+        'accountEmailHint': accountEmailHint,
+        if (connectedAt != null) 'connectedAt': connectedAt!.toIso8601String(),
+      };
+
+  factory ChildCloudFolderLink.fromJson(Map<String, dynamic> json) {
+    final rawProvider = json['provider']?.toString();
+    final provider = FamilyCloudProviderType.values.firstWhere(
+      (e) => e.name == rawProvider,
+      orElse: () => FamilyCloudProviderType.googleDrive,
+    );
+    final childName = (json['childName'] ?? 'Child').toString();
+    return ChildCloudFolderLink(
+      profileId: (json['profileId'] ?? '').toString(),
+      childName: childName,
+      provider: provider,
+      folderId: (json['folderId'] ?? '').toString(),
+      folderName: (json['folderName'] ?? defaultFolderNameForChild(childName))
+          .toString(),
+      folderShareUrl: (json['folderShareUrl'] ?? '').toString(),
+      accessMode: CloudFolderAccessMode.inviteOnlyCollaborators,
+      accountEmailHint: (json['accountEmailHint'] ?? '').toString(),
+      connectedAt: json['connectedAt'] != null
+          ? DateTime.tryParse(json['connectedAt'].toString())
+          : null,
+    );
+  }
+}
+
+/// Parsed invite from `yourtinysyllabus://invite?folder=...` or a direct
+/// invite-only Google Drive / iCloud Drive / OneDrive folder URL.
+class ChildFolderInviteLink {
+  const ChildFolderInviteLink({
+    required this.folderUrl,
+    required this.provider,
+    this.childName = '',
+    this.childId = '',
+    this.folderId = '',
+    this.folderName = '',
+  });
+
+  final String folderUrl;
+  final FamilyCloudProviderType provider;
+  final String childName;
+  final String childId;
+  final String folderId;
+  final String folderName;
+
+  static FamilyCloudProviderType inferProviderFromUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return FamilyCloudProviderType.googleDrive;
+    final host = uri.host.toLowerCase();
+    if (ChildCloudFolderLink._hostMatchesDomain(host, 'drive.google.com') ||
+        ChildCloudFolderLink._hostMatchesDomain(host, 'docs.google.com')) {
+      return FamilyCloudProviderType.googleDrive;
+    }
+    if (ChildCloudFolderLink._hostMatchesDomain(host, 'icloud.com') ||
+        uri.scheme == 'icloud') {
+      return FamilyCloudProviderType.iCloudDrive;
+    }
+    if (ChildCloudFolderLink._hostMatchesDomain(host, 'onedrive.live.com') ||
+        ChildCloudFolderLink._hostMatchesDomain(host, '1drv.ms') ||
+        ChildCloudFolderLink._hostMatchesDomain(host, 'sharepoint.com')) {
+      return FamilyCloudProviderType.oneDrive;
+    }
+    return FamilyCloudProviderType.webDav;
+  }
+
+  static String extractFolderIdFromUrl(
+    String url,
+    FamilyCloudProviderType provider,
+  ) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return '';
+    if (provider == FamilyCloudProviderType.googleDrive) {
+      final idx = uri.pathSegments.indexOf('folders');
+      if (idx >= 0 && idx + 1 < uri.pathSegments.length) {
+        return uri.pathSegments[idx + 1];
+      }
+      final idParam = uri.queryParameters['id'];
+      if (idParam != null && idParam.isNotEmpty) return idParam;
+    }
+    if (uri.queryParameters['id'] != null &&
+        uri.queryParameters['id']!.isNotEmpty) {
+      return uri.queryParameters['id']!;
+    }
+    final nonEmpty = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    return nonEmpty.isNotEmpty ? nonEmpty.last : uri.host;
+  }
+
+  static ChildFolderInviteLink parse(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('Invite link is empty');
+    }
+
+    if (trimmed.startsWith('yourtinysyllabus://')) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri == null || uri.scheme != 'yourtinysyllabus') {
+        throw const FormatException('Invalid Your Tiny Syllabus invite link');
+      }
+      final folderUrl = (uri.queryParameters['folder'] ?? '').trim();
+      if (folderUrl.isEmpty) {
+        throw const FormatException('Invite link is missing folder parameter');
+      }
+      final rawProvider = uri.queryParameters['provider'];
+      final provider = rawProvider != null
+          ? FamilyCloudProviderType.values.firstWhere(
+              (e) => e.name == rawProvider,
+              orElse: () => inferProviderFromUrl(folderUrl),
+            )
+          : inferProviderFromUrl(folderUrl);
+
+      ChildCloudFolderLink.validateInviteOnlyFolderUrl(folderUrl, provider);
+      final childName = (uri.queryParameters['child'] ?? '').trim();
+      final childId = (uri.queryParameters['childId'] ?? '').trim();
+      final folderId = (uri.queryParameters['folderId'] ?? '').trim();
+      final folderName = (uri.queryParameters['folderName'] ?? '').trim();
+
+      return ChildFolderInviteLink(
+        folderUrl: folderUrl,
+        provider: provider,
+        childName: childName,
+        childId: childId.isNotEmpty ? childId : 'shared_child',
+        folderId: folderId.isNotEmpty
+            ? folderId
+            : extractFolderIdFromUrl(folderUrl, provider),
+        folderName: folderName.isNotEmpty
+            ? folderName
+            : (childName.isNotEmpty
+                ? ChildCloudFolderLink.defaultFolderNameForChild(childName)
+                : 'Shared Family Folder'),
+      );
+    }
+
+    final provider = inferProviderFromUrl(trimmed);
+    ChildCloudFolderLink.validateInviteOnlyFolderUrl(trimmed, provider);
+    return ChildFolderInviteLink(
+      folderUrl: trimmed,
+      provider: provider,
+      childId: 'shared_child',
+      folderId: extractFolderIdFromUrl(trimmed, provider),
+      folderName: 'Shared Family Folder',
+    );
+  }
+
+  ChildCloudFolderLink toFolderLink({String accountEmailHint = ''}) {
+    return ChildCloudFolderLink(
+      profileId: childId.isNotEmpty ? childId : 'shared_child',
+      childName: childName.isNotEmpty ? childName : 'Family Child',
+      provider: provider,
+      folderId: folderId,
+      folderName: folderName.isNotEmpty ? folderName : 'Shared Family Folder',
+      folderShareUrl: folderUrl,
+      accountEmailHint: accountEmailHint,
+      connectedAt: DateTime.now().toUtc(),
+    );
+  }
+}
+
+/// Configuration for "Bring Your Own Family Cloud" (zero server middleman).
+/// Supports Google Drive, iCloud Drive, OneDrive, and private WebDAV folders.
 class FamilyCloudConfig {
   const FamilyCloudConfig({
     this.enabled = false,
+    this.providerType = FamilyCloudProviderType.googleDrive,
+    this.accountEmailHint = '',
     this.endpointUrl = '',
     this.username = '',
     this.password = '',
     this.bearerToken = '',
     this.familyName = 'Our Family Folder',
     this.wifiOnly = true,
+    this.childFolders = const <String, ChildCloudFolderLink>{},
   });
 
   final bool enabled;
+  final FamilyCloudProviderType providerType;
+  final String accountEmailHint;
   final String endpointUrl;
   final String username;
   final String password;
@@ -51,47 +470,90 @@ class FamilyCloudConfig {
   final String familyName;
   final bool wifiOnly;
 
-  bool get isConfigured => enabled && endpointUrl.trim().isNotEmpty;
+  /// Per-child linked cloud folders keyed by `KidProfile.id`.
+  final Map<String, ChildCloudFolderLink> childFolders;
+
+  bool get isConfigured =>
+      enabled && (endpointUrl.trim().isNotEmpty || childFolders.isNotEmpty);
+
+  FamilyCloudConfig withChildFolder(ChildCloudFolderLink link) {
+    final next = Map<String, ChildCloudFolderLink>.from(childFolders);
+    next[link.profileId] = link;
+    return copyWith(childFolders: next);
+  }
 
   FamilyCloudConfig copyWith({
     bool? enabled,
+    FamilyCloudProviderType? providerType,
+    String? accountEmailHint,
     String? endpointUrl,
     String? username,
     String? password,
     String? bearerToken,
     String? familyName,
     bool? wifiOnly,
+    Map<String, ChildCloudFolderLink>? childFolders,
   }) {
     return FamilyCloudConfig(
       enabled: enabled ?? this.enabled,
+      providerType: providerType ?? this.providerType,
+      accountEmailHint: accountEmailHint ?? this.accountEmailHint,
       endpointUrl: endpointUrl ?? this.endpointUrl,
       username: username ?? this.username,
       password: password ?? this.password,
       bearerToken: bearerToken ?? this.bearerToken,
       familyName: familyName ?? this.familyName,
       wifiOnly: wifiOnly ?? this.wifiOnly,
+      childFolders: childFolders ?? this.childFolders,
     );
   }
 
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
+        'providerType': providerType.name,
+        'accountEmailHint': accountEmailHint,
         'endpointUrl': endpointUrl,
         'username': username,
         'password': password,
         'bearerToken': bearerToken,
         'familyName': familyName,
         'wifiOnly': wifiOnly,
+        'childFolders': {
+          for (final e in childFolders.entries) e.key: e.value.toJson(),
+        },
       };
 
   factory FamilyCloudConfig.fromJson(Map<String, dynamic> json) {
+    final rawProvider = json['providerType']?.toString();
+    final endpoint = (json['endpointUrl'] ?? '').toString();
+    final defaultProvider = endpoint.trim().isNotEmpty
+        ? FamilyCloudProviderType.webDav
+        : FamilyCloudProviderType.googleDrive;
+    final providerType = FamilyCloudProviderType.values.firstWhere(
+      (e) => e.name == rawProvider,
+      orElse: () => defaultProvider,
+    );
+
+    final rawFolders = (json['childFolders'] as Map?) ?? const {};
+    final childFolders = <String, ChildCloudFolderLink>{};
+    for (final entry in rawFolders.entries) {
+      if (entry.value is Map<String, dynamic>) {
+        childFolders[entry.key.toString()] =
+            ChildCloudFolderLink.fromJson(entry.value as Map<String, dynamic>);
+      }
+    }
+
     return FamilyCloudConfig(
       enabled: (json['enabled'] as bool?) ?? false,
-      endpointUrl: (json['endpointUrl'] ?? '').toString(),
+      providerType: providerType,
+      accountEmailHint: (json['accountEmailHint'] ?? '').toString(),
+      endpointUrl: endpoint,
       username: (json['username'] ?? '').toString(),
       password: (json['password'] ?? '').toString(),
       bearerToken: (json['bearerToken'] ?? '').toString(),
       familyName: (json['familyName'] ?? 'Our Family Folder').toString(),
       wifiOnly: (json['wifiOnly'] as bool?) ?? true,
+      childFolders: childFolders,
     );
   }
 }

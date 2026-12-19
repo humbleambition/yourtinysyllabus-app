@@ -21,11 +21,34 @@ class TopicPickerView extends StatelessWidget {
     'motor_skills': (title: 'Drag & Play', emoji: '⭐', color: Color(0xFF8B5CF6)),
     'nature': (title: 'Nature', emoji: '🌿', color: Color(0xFF10B981)),
     'music': (title: 'Music', emoji: '🎵', color: Color(0xFFEF4444)),
+    'safety': (title: 'Safety', emoji: '🛡️', color: Color(0xFF0EA5E9)),
   };
+
+  static ({String title, String emoji, Color color}) _metaFor(String key) {
+    final preset = _meta[key];
+    if (preset != null) return preset;
+    final formatted = key
+        .split(RegExp(r'[_\s-]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+    return (
+      title: formatted.isEmpty ? key : formatted,
+      emoji: '📚',
+      color: const Color(0xFF6366F1),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final topics = enabledTopics.where(_meta.containsKey).toList();
+    final extraTopics = enabledTopics
+        .where((t) => t.trim().isNotEmpty && !_meta.containsKey(t))
+        .toList()
+      ..sort();
+    final topics = [
+      ..._meta.keys.where(enabledTopics.contains),
+      ...extraTopics,
+    ];
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -53,33 +76,39 @@ class TopicPickerView extends StatelessWidget {
               crossAxisSpacing: 14,
               children: [
                 for (final key in topics)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () => onTopicSelected(key),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: _meta[key]!.color,
+                  Builder(
+                    builder: (context) {
+                      final info = _metaFor(key);
+                      return InkWell(
                         borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            _meta[key]!.emoji,
-                            style: const TextStyle(fontSize: 48),
+                        onTap: () => onTopicSelected(key),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: info.color,
+                            borderRadius: BorderRadius.circular(24),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _meta[key]!.title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                info.emoji,
+                                style: const TextStyle(fontSize: 48),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                info.title,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
               ],
             ),

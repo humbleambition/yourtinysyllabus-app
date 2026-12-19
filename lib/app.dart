@@ -7,9 +7,12 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'core/goodnight_timer.dart';
+import 'core/kid_idle_controller.dart';
 import 'core/orientation_manager.dart';
 import 'core/wake_lock_controller.dart';
+import 'engine/graduation_policy.dart';
 import 'engine/presentation_engine.dart';
+import 'engine/series_units.dart';
 import 'models/app_settings.dart';
 import 'models/kid_profile.dart';
 import 'models/learning_card.dart';
@@ -20,10 +23,13 @@ import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
 import 'services/billing/billing_provider.dart';
 import 'services/billing/entitlement_service.dart';
+import 'services/family_cloud/cloud_drive_providers.dart';
 import 'services/family_cloud/family_cloud_models.dart';
 import 'services/family_cloud/family_cloud_provider.dart';
 import 'services/family_cloud/family_cloud_sync_service.dart';
 import 'services/family_cloud/webdav_family_cloud_provider.dart';
+import 'services/library_packs/library_pack_client.dart';
+import 'services/library_packs/library_pack_manager.dart';
 import 'services/suggestion_service.dart';
 import 'storage/app_state_store.dart';
 import 'storage/offline_storage_manager.dart';
@@ -33,6 +39,7 @@ import 'ui/gate/parent_gate.dart';
 import 'ui/onboarding/onboarding_flow.dart';
 import 'ui/parent/parent_zone_screen.dart';
 import 'ui/shell/kid_viewport_shell.dart';
+import 'ui/shell/sleepy_idle_overlay.dart';
 import 'ui/shell/topic_picker_view.dart';
 import 'ui/studio/contributor_studio_screen.dart';
 import 'ui/studio/join_contributor_screen.dart';
@@ -47,6 +54,9 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.offlineStorageManager,
     this.familyCloudProviderFactory,
     this.billingProvider,
+    this.libraryPackHttpClient,
+    this.connectivityChecker,
+    this.initialDeepLink,
   });
 
   final SmartWakeLockController? wakeLockController;
@@ -57,6 +67,9 @@ class YourTinySyllabusApp extends StatefulWidget {
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
   final BillingProvider? billingProvider;
+  final LibraryPackHttpClient? libraryPackHttpClient;
+  final NetworkConnectivityChecker? connectivityChecker;
+  final String? initialDeepLink;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -72,17 +85,28 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   late final SuggestionService _suggestionService;
   late final VoicePlayer _voicePlayer;
   late final PresentationEngine _engine;
+
+  /// Cards finished since they last came on screen, so a card that reports
+  /// its key moment twice is counted once for the repeat cap.
+  final Set<String> _completedSinceViewed = <String>{};
   late final GoodnightTimerController _goodnightTimer;
+  late final KidIdleController _idleController;
   OfflineStorageManager? _storageManager;
   ParentStudioRepository? _studioRepository;
   FamilyCloudSyncService? _familySyncService;
+  LibraryPackManager? _libraryPackManager;
   EntitlementService? _entitlementService;
   String _activeCloudEndpointKey = '';
+  final Map<String, LearningCard> _catalogById = {};
+  final Set<String> _playedFamilyCardsThisVisit = {};
+  bool _handledInitialDeepLink = false;
+  bool _parentGateInProgress = false;
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
   bool _ready = false;
   bool _goodnightActive = false;
+  KidIdleState _idleState = KidIdleState.active;
   bool _previewingKidFeedInParentMode = false;
   String? _selectedTopicFilter;
 
@@ -104,10 +128,19 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _goodnightTimer = GoodnightTimerController(
       onGoodnightTriggered: () {
         if (!mounted) return;
+        _idleController.pause();
         unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
         unawaited(_wakeLock.pause());
-        setState(() => _goodnightActive = true);
+        setState(() {
+          _goodnightActive = true;
+          _idleState = KidIdleState.active;
+        });
       },
+    );
+    _idleController = KidIdleController(
+      sleepyAfter: const Duration(seconds: 20),
+      asleepAfter: const Duration(seconds: 60),
+      onStateChanged: _handleIdleStateChanged,
     );
 
     if (widget.wakeLockController != null) {
@@ -156,6 +189,15 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     );
     _studioRepository = ParentStudioRepository(storage: _storageManager!);
     _parentStudioCards = await _studioRepository!.listCards();
+    _libraryPackManager = LibraryPackManager(
+      storage: _storageManager!,
+      httpClient: widget.libraryPackHttpClient ?? HttpLibraryPackClient(),
+      stateDir: Directory(p.join(_storageManager!.rootDir.path, 'library_packs')),
+      connectivityChecker:
+          widget.connectivityChecker ?? const DefaultNetworkConnectivityChecker(),
+      baseUrl: loaded.libraryPacksBaseUrl,
+    );
+    await _libraryPackManager!.initialize();
     _entitlementService = EntitlementService(
       provider: widget.billingProvider ?? const RevenueCatBillingProvider(),
       stateDir: Directory(p.join(_storageManager!.rootDir.path, 'billing')),
@@ -171,8 +213,28 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _rebuildFeedQueue();
 
     setState(() => _ready = true);
+    _syncIdleMonitor();
+    if (widget.initialDeepLink != null &&
+        widget.initialDeepLink!.trim().isNotEmpty &&
+        !_handledInitialDeepLink) {
+      _handledInitialDeepLink = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final isActiveKidDevice = _settings.onboardingCompleted &&
+            !_settings.parentDeviceMode &&
+            !_settings.contributorMode;
+        if (isActiveKidDevice) {
+          unawaited(_openProtectedDeepLinkJoin(widget.initialDeepLink!));
+        } else {
+          unawaited(_openJoinContributor(initialLink: widget.initialDeepLink));
+        }
+      });
+    }
     if (_settings.familyCloudConfig.isConfigured && !_settings.contributorMode) {
       unawaited(_syncFamilyCloud());
+    }
+    if (_settings.activeProfile != null && !_settings.contributorMode) {
+      unawaited(_refillLibraryPacks());
     }
     if (_settings.onboardingCompleted &&
         !_settings.parentDeviceMode &&
@@ -181,28 +243,108 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }
   }
 
+  bool get _shouldMonitorKidIdle {
+    if (!_ready || _goodnightActive) return false;
+    if (_settings.contributorMode || !_settings.onboardingCompleted) return false;
+    if (_settings.activeProfile == null) return false;
+    if (_settings.parentDeviceMode && !_previewingKidFeedInParentMode) {
+      return false;
+    }
+    final showTopicPicker =
+        _settings.startOnMode == StartOnMode.topicPicker &&
+            _selectedTopicFilter == null;
+    if (showTopicPicker) return false;
+    return true;
+  }
+
+  void _syncIdleMonitor() {
+    if (_shouldMonitorKidIdle) {
+      if (!_idleController.isRunning) {
+        _idleController.start();
+      }
+    } else {
+      if (_idleController.isRunning) {
+        _idleController.pause();
+      }
+    }
+  }
+
+  void _handleIdleStateChanged(KidIdleState next) {
+    if (!mounted) return;
+    setState(() => _idleState = next);
+    switch (next) {
+      case KidIdleState.active:
+        unawaited(_feedController?.notifyIdleState('active'));
+        break;
+      case KidIdleState.sleepy:
+        unawaited(_feedController?.notifyIdleState('sleepy'));
+        break;
+      case KidIdleState.asleep:
+        unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+        unawaited(_feedController?.notifyIdleState('asleep'));
+        unawaited(_wakeLock.pause());
+        break;
+    }
+  }
+
+  void _registerKidActivity() {
+    unawaited(_wakeLock.registerInteraction());
+    _idleController.recordActivity();
+  }
+
+  void _wakeFromSleepyOverlay() {
+    _idleController.wake();
+    unawaited(_wakeLock.markCardActive());
+    unawaited(_feedController?.notifyIdleState('active'));
+    unawaited(_feedController?.resumeActiveCard());
+  }
+
+  void _disposeProvider(FamilyCloudProvider provider) {
+    if (provider is WebDavFamilyCloudProvider) {
+      provider.dispose();
+    } else if (provider is GoogleDriveFamilyCloudProvider) {
+      provider.dispose();
+    } else if (provider is OneDriveFamilyCloudProvider) {
+      provider.dispose();
+    }
+  }
+
   void _rebuildFamilySyncService() {
     final repo = _studioRepository;
     final storage = _storageManager;
     final cfg = _settings.familyCloudConfig;
     if (repo == null || storage == null || !cfg.isConfigured) {
+      if (_familySyncService != null) {
+        _disposeProvider(_familySyncService!.provider);
+      }
       _familySyncService = null;
       _activeCloudEndpointKey = '';
       return;
     }
 
+    final folderKey = cfg.childFolders.entries
+        .map((e) => '${e.key}:${e.value.folderId}:${e.value.folderShareUrl}')
+        .toList()
+      ..sort();
     final key =
-        '${cfg.endpointUrl}|${cfg.username}|${cfg.password}|${cfg.bearerToken}|${cfg.wifiOnly}';
+        '${cfg.providerType.name}|${cfg.endpointUrl}|${cfg.username}|${cfg.password}|${cfg.bearerToken}|${cfg.wifiOnly}|${folderKey.join(",")}';
     if (_familySyncService != null && _activeCloudEndpointKey == key) return;
+    if (_familySyncService != null) {
+      _disposeProvider(_familySyncService!.provider);
+    }
 
     try {
+      final firstFolder =
+          cfg.childFolders.isNotEmpty ? cfg.childFolders.values.first : null;
       final provider = widget.familyCloudProviderFactory != null
           ? widget.familyCloudProviderFactory!(cfg)
-          : WebDavFamilyCloudProvider(config: cfg);
+          : FamilyCloudProviderFactory.create(cfg, childFolder: firstFolder);
       _familySyncService = FamilyCloudSyncService(
         provider: provider,
         repository: repo,
         stateDir: Directory(p.join(storage.rootDir.path, 'family_sync')),
+        connectivityChecker: widget.connectivityChecker ??
+            const DefaultNetworkConnectivityChecker(),
         wifiOnly: cfg.wifiOnly,
       );
       _activeCloudEndpointKey = key;
@@ -212,10 +354,31 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }
   }
 
+  Future<void> _refillLibraryPacks() async {
+    final manager = _libraryPackManager;
+    final profile = _settings.activeProfile;
+    if (manager == null || profile == null) return;
+    manager.baseUrl = _settings.libraryPacksBaseUrl;
+    final report = await manager.syncAndRefillBuffer(
+      profile: profile,
+      targetDuration: _settings.offlineBankDuration,
+      allowCellular: _settings.allowCellularLibraryDownloads,
+    );
+    if (report.downloadedCardIds.isNotEmpty && mounted) {
+      setState(_rebuildFeedQueue);
+    }
+  }
+
   Future<FamilySyncResult?> _syncFamilyCloud() async {
     _rebuildFamilySyncService();
     final sync = _familySyncService;
-    if (sync == null) return null;
+    final repo = _studioRepository;
+    final storage = _storageManager;
+    if (sync == null || repo == null || storage == null) return null;
+
+    final cfg = _settings.familyCloudConfig;
+    final autoApprove =
+        _settings.familyPlaybackSettings.autoApproveFamilyUploads;
 
     // Publish lightweight kid roster so remote contributors see up-to-date kids.
     if (!_settings.contributorMode && _settings.profiles.isNotEmpty) {
@@ -234,22 +397,104 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       } catch (_) {}
     }
 
-    final result = await sync.syncNow(
-      deviceProfileIds: _settings.contributorMode
-          ? null
-          : _settings.profiles.map((p) => p.id).toList(),
-      autoOffloadEnabled: _settings.autoOffloadBucket2,
-    );
+    FamilySyncResult result;
+    if (!_settings.contributorMode && cfg.childFolders.isNotEmpty) {
+      final uploaded = <String>[];
+      final downloaded = <String>[];
+      final skipped = <String>[];
+      final offloaded = <String>[];
+      final failed = <String, String>{};
+      var skippedOffline = false;
+      var syncedAt = DateTime.now();
+
+      for (final folder in cfg.childFolders.values) {
+        final folderProvider = widget.familyCloudProviderFactory != null
+            ? widget.familyCloudProviderFactory!(
+                cfg.copyWith(endpointUrl: folder.folderShareUrl),
+              )
+            : FamilyCloudProviderFactory.create(cfg, childFolder: folder);
+        final folderSync = FamilyCloudSyncService(
+          provider: folderProvider,
+          repository: repo,
+          stateDir: Directory(
+            p.join(storage.rootDir.path, 'family_sync_${folder.profileId}'),
+          ),
+          connectivityChecker: widget.connectivityChecker ??
+              const DefaultNetworkConnectivityChecker(),
+          wifiOnly: cfg.wifiOnly,
+        );
+        final res = await () async {
+          try {
+            return await folderSync.syncNow(
+              deviceProfileIds: [folder.profileId],
+              targetProfileId: folder.profileId,
+              sourceFolderId: folder.folderId,
+              autoOffloadEnabled: _settings.autoOffloadBucket2,
+              autoApproveFamilyUploads: autoApprove,
+            );
+          } finally {
+            _disposeProvider(folderProvider);
+          }
+        }();
+        uploaded.addAll(res.uploadedIds);
+        downloaded.addAll(res.downloadedIds);
+        skipped.addAll(res.skippedIds);
+        offloaded.addAll(res.offloadedIds);
+        failed.addAll(res.failedIds);
+        skippedOffline = skippedOffline || res.skippedDueToOffline;
+        syncedAt = res.syncedAt;
+      }
+
+      result = FamilySyncResult(
+        uploadedIds: uploaded,
+        downloadedIds: downloaded,
+        skippedIds: skipped,
+        offloadedIds: offloaded,
+        failedIds: failed,
+        skippedDueToOffline: skippedOffline,
+        syncedAt: syncedAt,
+      );
+    } else {
+      result = await sync.syncNow(
+        deviceProfileIds: _settings.contributorMode
+            ? null
+            : _settings.profiles.map((p) => p.id).toList(),
+        autoOffloadEnabled: _settings.autoOffloadBucket2,
+        autoApproveFamilyUploads: autoApprove,
+      );
+    }
+
     await _reloadStudioCards();
     return result;
   }
 
-  Future<void> _openJoinContributor() async {
+  Future<void> _openProtectedDeepLinkJoin(String initialLink) async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null || _parentGateInProgress) return;
+    _parentGateInProgress = true;
+    _idleController.pause();
+    try {
+      await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+      if (!navContext.mounted) return;
+      final passed = await ParentGateScreen.show(
+        navContext,
+        voicePlayer: _voicePlayer,
+      );
+      if (!passed || !mounted) return;
+      await _openJoinContributor(initialLink: initialLink);
+    } finally {
+      _parentGateInProgress = false;
+      if (mounted) _syncIdleMonitor();
+    }
+  }
+
+  Future<void> _openJoinContributor({String? initialLink}) async {
     final navContext = _navigatorKey.currentContext;
     if (navContext == null) return;
     await Navigator.of(navContext).push<void>(
       MaterialPageRoute(
         builder: (ctx) => JoinContributorScreen(
+          initialInviteLink: initialLink,
           providerFactory: widget.familyCloudProviderFactory,
           onJoined: (invite) {
             final updated = _settings.copyWith(
@@ -257,6 +502,29 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               contributorMode: true,
               familyCloudConfig: invite.toCloudConfig(),
               contributorKidRoster: invite.kids,
+            );
+            _updateSettings(updated);
+            Navigator.of(ctx).popUntil((route) => route.isFirst);
+          },
+          onJoinedChildFolder: (folderLink, {required bearerToken}) {
+            final updatedConfig = FamilyCloudConfig(
+              enabled: true,
+              providerType: folderLink.provider,
+              accountEmailHint: folderLink.accountEmailHint,
+              bearerToken: bearerToken,
+              familyName: folderLink.folderName,
+              childFolders: {folderLink.profileId: folderLink},
+            );
+            final updated = _settings.copyWith(
+              onboardingCompleted: true,
+              contributorMode: true,
+              familyCloudConfig: updatedConfig,
+              contributorKidRoster: [
+                FamilyKidRosterEntry(
+                  id: folderLink.profileId,
+                  name: folderLink.childName,
+                ),
+              ],
             );
             _updateSettings(updated);
             Navigator.of(ctx).popUntil((route) => route.isFirst);
@@ -309,26 +577,36 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     );
   }
 
-  void _rebuildFeedQueue() {
-    final profile = _settings.activeProfile;
-    if (profile == null || !_cardServer.isRunning) {
-      _feedItems = const [];
-      return;
-    }
+  Set<String> get _availableTopics => {
+        ...KidProfile.defaultTopics,
+        for (final c in _buildCatalog())
+          if (c.source != CardSourceBucket.parentStudio && c.topic.isNotEmpty)
+            c.topic,
+      };
 
-    final catalog = <LearningCard>[
+  List<LearningCard> _buildCatalog() {
+    final byId = <String, LearningCard>{};
+    final raw = <LearningCard>[
       ...LearningCard.bundledSamples,
+      ...?_libraryPackManager?.cachedLibraryCards,
       ..._parentStudioCards.map((c) => c.toLearningCard()),
     ];
+    for (final card in raw) {
+      final existing = byId[card.id];
+      if (existing == null ||
+          (existing.source == CardSourceBucket.bundledSample &&
+              card.source == CardSourceBucket.library)) {
+        byId[card.id] = card;
+      }
+    }
+    return byId.values.toList();
+  }
 
-    final presented = _engine.buildQueue(
-      profile: profile,
-      catalog: catalog,
-      count: 30,
-      topicFilter: _selectedTopicFilter,
-    );
-
-    _feedItems = presented.map((p) {
+  List<FeedCardItem> _toFeedCardItems(
+    List<PresentedCard> presented,
+    KidProfile profile,
+  ) {
+    return presented.map((p) {
       final queryParams = <String, String>{
         'lang': p.languageCode,
         if (p.languageCode == 'zh-TW')
@@ -360,12 +638,104 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }).toList();
   }
 
+  void _rebuildFeedQueue() {
+    _playedFamilyCardsThisVisit.clear();
+    final profile = _settings.activeProfile;
+    if (profile == null || !_cardServer.isRunning) {
+      _feedItems = const [];
+      return;
+    }
+
+    final catalog = _buildCatalog();
+    _catalogById
+      ..clear()
+      ..addEntries(catalog.map((c) => MapEntry(c.id, c)));
+
+    assert(() {
+      for (final m in PresentationEngine.seriesAgeMismatches(catalog)) {
+        debugPrint('Pack fault: $m');
+      }
+      return true;
+    }());
+
+    final presented = _engine.buildQueue(
+      profile: profile,
+      catalog: catalog,
+      count: 30,
+      topicFilter: _selectedTopicFilter,
+      familyPlaybackSettings: _settings.familyPlaybackSettings,
+      pendingLadderRungs:
+          _libraryPackManager?.shippedLadderRungsFor(profile) ?? const {},
+    );
+
+    _feedItems = _toFeedCardItems(presented, profile);
+  }
+
+  void _appendMoreFeedItems() {
+    final profile = _settings.activeProfile;
+    if (profile == null || !_cardServer.isRunning) return;
+    final catalog = _buildCatalog();
+    if (catalog.isEmpty) return;
+
+    final virtualRecords = <SeenCardRecord>[
+      for (final item in _feedItems.reversed.take(KidProfile.maxRecentlySeen))
+        SeenCardRecord(
+          cardId: item.cardId,
+          title: item.title,
+          languageCode: item.languageCode,
+          topic: item.topic,
+          seenAt: DateTime.now(),
+        ),
+    ];
+    var virtualProfile = profile.copyWith(
+      recentlySeen: [
+        ...virtualRecords,
+        ...profile.recentlySeen,
+      ].take(KidProfile.maxRecentlySeen).toList(),
+    );
+    // Cards already queued count as seen for the fixed age order, so the
+    // next batch carries on from where this one stops.
+    for (final item in _feedItems) {
+      if (item.topic == 'parent_studio') continue;
+      virtualProfile = virtualProfile.recordLibraryCardSeen(item.cardId);
+    }
+
+    final more = _engine.buildQueue(
+      profile: virtualProfile,
+      catalog: catalog,
+      count: 20,
+      topicFilter: _selectedTopicFilter,
+      familyPlaybackSettings: _settings.familyPlaybackSettings,
+      pendingLadderRungs:
+          _libraryPackManager?.shippedLadderRungsFor(virtualProfile) ?? const {},
+    );
+    if (more.isEmpty) return;
+    setState(() {
+      _feedItems = [..._feedItems, ..._toFeedCardItems(more, profile)];
+    });
+  }
+
   void _updateSettings(AppSettings updated, {bool rebuildQueue = true}) {
     final timerChanged =
         updated.goodnightTimerMode != _settings.goodnightTimerMode;
     final quotaChanged =
         updated.offlineBankDuration != _settings.offlineBankDuration ||
             updated.parentStudioCapMb != _settings.parentStudioCapMb;
+    final prevProfile = _settings.activeProfile;
+    final nextProfile = updated.activeProfile;
+    final shouldRefillLibrary = !updated.contributorMode &&
+        nextProfile != null &&
+        (updated.offlineBankDuration != _settings.offlineBankDuration ||
+            updated.allowCellularLibraryDownloads !=
+                _settings.allowCellularLibraryDownloads ||
+            updated.libraryPacksBaseUrl != _settings.libraryPacksBaseUrl ||
+            updated.activeProfileId != _settings.activeProfileId ||
+            prevProfile == null ||
+            prevProfile.enabledTopics.length !=
+                nextProfile.enabledTopics.length ||
+            !prevProfile.enabledTopics.containsAll(nextProfile.enabledTopics) ||
+            prevProfile.languageWeights.toString() !=
+                nextProfile.languageWeights.toString());
     setState(() {
       _settings = updated;
       if (!updated.parentDeviceMode) {
@@ -379,6 +749,12 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         _rebuildFeedQueue();
       }
     });
+    if (rebuildQueue) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _feedController?.jumpToStart();
+      });
+    }
+    _syncIdleMonitor();
     _rebuildFamilySyncService();
     if (quotaChanged && _storageManager != null) {
       unawaited(
@@ -387,6 +763,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           parentStudioCapBytes: updated.parentStudioCapBytes,
         ),
       );
+    }
+    if (shouldRefillLibrary) {
+      unawaited(_refillLibraryPacks());
     }
     unawaited(_stateStore.save(updated));
   }
@@ -399,10 +778,18 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     unawaited(_wakeLock.markCardActive());
   }
 
+  /// The episode count a series wraps on: the stated `series_total`, or the
+  /// highest episode in the catalog when none is stated.
+  int? _seriesTotalFor(LearningCard card) {
+    final sid = card.seriesId;
+    if (sid == null || sid.isEmpty) return card.seriesTotal;
+    return SeriesUnits(_catalogById.values).totalOf(sid) ?? card.seriesTotal;
+  }
+
   void _handleCardViewed(FeedCardItem item, int index) {
     final profile = _settings.activeProfile;
     if (profile == null) return;
-    final updatedProfile = profile.recordSeen(
+    var updatedProfile = profile.recordSeen(
       SeenCardRecord(
         cardId: item.cardId,
         title: item.title,
@@ -411,68 +798,184 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         seenAt: DateTime.now(),
       ),
     );
+    final cardMeta = _catalogById[item.cardId];
+    _completedSinceViewed.remove(item.cardId);
+    if (cardMeta != null && cardMeta.source != CardSourceBucket.parentStudio) {
+      updatedProfile = updatedProfile.recordLibraryCardSeen(item.cardId);
+    }
+    if (cardMeta != null &&
+        cardMeta.seriesId != null &&
+        cardMeta.seriesOrder != null) {
+      updatedProfile = updatedProfile.recordSeriesProgress(
+        cardMeta.seriesId!,
+        cardMeta.seriesOrder!,
+        seriesTotal: _seriesTotalFor(cardMeta),
+      );
+    }
     _updateSettings(
       _settings.updateProfile(updatedProfile),
       rebuildQueue: false,
     );
     if (item.topic == 'parent_studio') {
       unawaited(_storageManager?.markParentStudioCardViewed(item.cardId));
+      final studioMatch =
+          _parentStudioCards.where((c) => c.id == item.cardId).toList();
+      if (studioMatch.isNotEmpty &&
+          !studioMatch.first.peekabooEnabled &&
+          studioMatch.first.type == StudioCardType.photo &&
+          _playedFamilyCardsThisVisit.add(item.cardId)) {
+        unawaited(_markParentStudioCardPlayed(item.cardId));
+      }
+    } else if (cardMeta?.source == CardSourceBucket.library) {
+      unawaited(_storageManager?.markLibraryCardViewed(item.cardId));
+      unawaited(
+        _libraryPackManager?.onCardPlayed(
+          profile: updatedProfile,
+          targetDuration: _settings.offlineBankDuration,
+          allowCellular: _settings.allowCellularLibraryDownloads,
+        ),
+      );
     }
     _goodnightTimer.recordCardViewed();
   }
 
-  Future<void> _openParentGateAndZone({bool resumeFromGoodnight = false}) async {
-    final navContext = _navigatorKey.currentContext;
-    if (navContext == null) return;
-
-    await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
-    if (!navContext.mounted) return;
-
-    final passed = await ParentGateScreen.show(
-      navContext,
-      voicePlayer: _voicePlayer,
-    );
-    if (!passed || !mounted) return;
-
-    if (resumeFromGoodnight) {
-      setState(() => _goodnightActive = false);
-      _goodnightTimer.resetSession();
-      unawaited(_wakeLock.markCardActive());
-      return;
+  void _handleCardCompleted(FeedCardItem item) {
+    final profile = _settings.activeProfile;
+    final cardMeta = _catalogById[item.cardId];
+    if (profile != null && cardMeta != null) {
+      var updatedProfile = profile;
+      if (cardMeta.seriesId != null && cardMeta.seriesOrder != null) {
+        updatedProfile = updatedProfile.recordSeriesProgress(
+          cardMeta.seriesId!,
+          cardMeta.seriesOrder!,
+          seriesTotal: _seriesTotalFor(cardMeta),
+        );
+      }
+      // Repeat cap count (off-device never): one per finished library card,
+      // once per viewing; a series counts when its last part is finished.
+      final exposureKey = GraduationPolicy.exposureKeyFor(
+        cardMeta,
+        profile.ageInYears(),
+        seriesTotal: _seriesTotalFor(cardMeta),
+      );
+      if (exposureKey != null && _completedSinceViewed.add(item.cardId)) {
+        updatedProfile = updatedProfile.recordExposure(exposureKey);
+      }
+      // Ladder "seen" = the child reached the card's key moment (ladders.md
+      // rule 8), so rungs are recorded on completion, not on scroll-past.
+      if (cardMeta.hasLadderRung) {
+        updatedProfile =
+            updatedProfile.recordLadderRungSeen(cardMeta.ladderRungId!);
+      }
+      if (!identical(updatedProfile, profile)) {
+        _updateSettings(
+          _settings.updateProfile(updatedProfile),
+          rebuildQueue: false,
+        );
+      }
     }
-
-    if (_settings.parentDeviceMode && _previewingKidFeedInParentMode) {
-      setState(() => _previewingKidFeedInParentMode = false);
-      return;
-    }
-
-    final parentContext = _navigatorKey.currentContext;
-    if (parentContext == null || !parentContext.mounted) return;
-
-    await Navigator.of(parentContext).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ParentZoneScreen(
-          initialSettings: _settings,
-          stateStore: _stateStore,
-          suggestionService: _suggestionService,
-          studioRepository: _studioRepository,
-          onSettingsChanged: (updated) => _updateSettings(updated),
-          onStudioCardsChanged: () {
-            unawaited(_reloadStudioCards());
-            if (_settings.familyCloudConfig.isConfigured) {
-              unawaited(_syncFamilyCloud());
-            }
-          },
-          onPreviewStudioCard: _previewStudioCard,
-          onSyncFamilyCloud: _syncFamilyCloud,
-          familyCloudProviderFactory: widget.familyCloudProviderFactory,
-          onOpenContributorJoin: () => unawaited(_openJoinContributor()),
-          entitlementService: _entitlementService,
+    if (cardMeta?.source == CardSourceBucket.library && profile != null) {
+      unawaited(
+        _libraryPackManager?.onCardPlayed(
+          profile: _settings.activeProfile ?? profile,
+          targetDuration: _settings.offlineBankDuration,
+          allowCellular: _settings.allowCellularLibraryDownloads,
         ),
+      );
+    } else if (item.topic == 'parent_studio' &&
+        _studioRepository != null &&
+        _playedFamilyCardsThisVisit.add(item.cardId)) {
+      unawaited(_markParentStudioCardPlayed(item.cardId));
+    }
+  }
+
+  Future<void> _markParentStudioCardPlayed(String cardId) async {
+    final repo = _studioRepository;
+    if (repo == null) return;
+    final manifest = await repo.getCard(cardId);
+    if (manifest == null) return;
+    final shouldArchive = _settings.familyPlaybackSettings.repeatBehavior ==
+        FamilyCardRepeatBehavior.playOnceThenArchive;
+    await repo.updateCardMetadata(
+      manifest.copyWith(
+        playedCount: manifest.playedCount + 1,
+        approvalStatus: shouldArchive
+            ? FamilyCardApprovalStatus.archived
+            : manifest.approvalStatus,
       ),
     );
-    if (mounted) {
-      unawaited(_wakeLock.markCardActive());
+    final refreshed = await repo.listCards();
+    if (!mounted) return;
+    setState(() {
+      _parentStudioCards = refreshed;
+    });
+  }
+
+  Future<void> _openParentGateAndZone({bool resumeFromGoodnight = false}) async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null || _parentGateInProgress) return;
+    _parentGateInProgress = true;
+    _idleController.pause();
+
+    try {
+      await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+      if (!navContext.mounted) return;
+
+      final passed = await ParentGateScreen.show(
+        navContext,
+        voicePlayer: _voicePlayer,
+      );
+      if (!passed || !mounted) return;
+
+      if (resumeFromGoodnight) {
+        setState(() {
+          _goodnightActive = false;
+          _idleState = KidIdleState.active;
+        });
+        _goodnightTimer.resetSession();
+        unawaited(_wakeLock.markCardActive());
+        return;
+      }
+
+      if (_settings.parentDeviceMode && _previewingKidFeedInParentMode) {
+        setState(() => _previewingKidFeedInParentMode = false);
+        return;
+      }
+
+      final parentContext = _navigatorKey.currentContext;
+      if (parentContext == null || !parentContext.mounted) return;
+
+      await Navigator.of(parentContext).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ParentZoneScreen(
+            initialSettings: _settings,
+            stateStore: _stateStore,
+            suggestionService: _suggestionService,
+            studioRepository: _studioRepository,
+            onSettingsChanged: (updated) => _updateSettings(updated),
+            onStudioCardsChanged: () {
+              unawaited(_reloadStudioCards());
+              if (_settings.familyCloudConfig.isConfigured) {
+                unawaited(_syncFamilyCloud());
+              }
+            },
+            onPreviewStudioCard: _previewStudioCard,
+            onSyncFamilyCloud: _syncFamilyCloud,
+            familyCloudProviderFactory: widget.familyCloudProviderFactory,
+            onOpenContributorJoin: () => unawaited(_openJoinContributor()),
+            entitlementService: _entitlementService,
+            availableTopics: _availableTopics,
+          ),
+        ),
+      );
+      if (mounted) {
+        unawaited(_wakeLock.markCardActive());
+      }
+    } finally {
+      _parentGateInProgress = false;
+      if (mounted) {
+        _syncIdleMonitor();
+      }
     }
   }
 
@@ -480,7 +983,11 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _goodnightTimer.dispose();
-    unawaited(_voicePlayer.stop());
+    _idleController.dispose();
+    if (_familySyncService != null) {
+      _disposeProvider(_familySyncService!.provider);
+    }
+    unawaited(_voicePlayer.dispose());
     if (_ownsWakeLock) {
       unawaited(_wakeLock.dispose());
     }
@@ -495,11 +1002,20 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      _idleController.pause();
       unawaited(_wakeLock.onAppBackgrounded());
       unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
     } else if (state == AppLifecycleState.resumed) {
+      _syncIdleMonitor();
       if (_settings.onboardingCompleted && !_goodnightActive) {
         unawaited(_wakeLock.onAppResumed());
+      }
+      if (_settings.familyCloudConfig.isConfigured &&
+          !_settings.contributorMode) {
+        unawaited(_syncFamilyCloud());
+      }
+      if (_settings.activeProfile != null && !_settings.contributorMode) {
+        unawaited(_refillLibraryPacks());
       }
     }
   }
@@ -583,12 +1099,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               familyCloudProviderFactory: widget.familyCloudProviderFactory,
               onOpenContributorJoin: () => unawaited(_openJoinContributor()),
               entitlementService: _entitlementService,
+              availableTopics: _availableTopics,
               isParentDeviceHome: true,
               onPreviewKidFeed: () {
                 setState(() {
                   _previewingKidFeedInParentMode = true;
                   _rebuildFeedQueue();
                 });
+                _syncIdleMonitor();
                 unawaited(_wakeLock.markCardActive());
               },
             );
@@ -604,8 +1122,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             child: Scaffold(
               backgroundColor: const Color(0xFF0B0D12),
               body: KidViewportShell(
-                onUserInteraction: () =>
-                    unawaited(_wakeLock.registerInteraction()),
+                onUserInteraction: _registerKidActivity,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -625,21 +1142,35 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
                             _selectedTopicFilter = topic;
                             _rebuildFeedQueue();
                           });
+                          _syncIdleMonitor();
                         },
                         onPlayAll: () {
                           setState(() {
                             _selectedTopicFilter = '';
                             _rebuildFeedQueue();
                           });
+                          _syncIdleMonitor();
                         },
                       )
-                    else
+                    else ...[
                       CardFeedView(
                         items: _feedItems,
                         voicePlayer: _voicePlayer,
+                        allowedServerPort: _cardServer.port,
                         onCardViewed: _handleCardViewed,
+                        onCardCompleted: _handleCardCompleted,
+                        onUserActivity: _registerKidActivity,
+                        onNearEnd: _appendMoreFeedItems,
                         onControllerReady: (c) => _feedController = c,
                       ),
+                      if (_idleState == KidIdleState.sleepy)
+                        const SleepyHintVeil(),
+                      if (_idleState == KidIdleState.asleep)
+                        TapToWakeOverlay(
+                          childName: activeProfile.name,
+                          onWake: _wakeFromSleepyOverlay,
+                        ),
+                    ],
                     // Invisible 3-second hold corner (zero clickable buttons in Kid Feed)
                     ParentGateHoldCorner(
                       onHoldComplete: () => unawaited(_openParentGateAndZone()),

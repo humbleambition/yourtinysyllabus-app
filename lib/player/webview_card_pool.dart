@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'card_bridge.dart';
+import 'karaoke_highlighter.dart';
 
 /// Descriptor for a single playable item in the vertical swipe feed.
 class FeedCardItem {
@@ -35,15 +37,31 @@ class WebViewCardPool {
   WebViewCardPool({
     required this.onBridgeMessage,
     this.slotCount = 3,
+    this.allowedPort,
   }) : assert(slotCount >= 2 && slotCount <= 3) {
     _slots = List<_PooledSlot>.generate(slotCount, _createSlot);
   }
 
   final CardBridgeCallback onBridgeMessage;
   final int slotCount;
+  final int? allowedPort;
 
   late final List<_PooledSlot> _slots;
   int _activeIndex = 0;
+
+  /// Restricts WebView navigations strictly to the in-app loopback server
+  /// (`127.0.0.1` / `localhost` on [allowedPort] if supplied) or `about:blank`.
+  /// Blocks all external links, mailto/tel schemes, and ads in the kid view.
+  static bool isAllowedCardNavigationUri(Uri? uri, {int? allowedPort}) {
+    if (uri == null) return false;
+    if (uri.scheme == 'about' && uri.path == 'blank') return true;
+    if (uri.scheme != 'http') return false;
+    if (uri.host != '127.0.0.1' && uri.host != 'localhost') return false;
+    if (allowedPort != null && allowedPort > 0 && uri.port != allowedPort) {
+      return false;
+    }
+    return true;
+  }
 
   _PooledSlot _createSlot(int slotIndex) {
     late final PlatformWebViewControllerCreationParams params;
@@ -62,6 +80,20 @@ class WebViewCardPool {
     controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF0B0D12))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            final uri = Uri.tryParse(request.url);
+            if (isAllowedCardNavigationUri(uri, allowedPort: allowedPort)) {
+              return NavigationDecision.navigate;
+            }
+            return NavigationDecision.prevent;
+          },
+          onPageFinished: (_) {
+            unawaited(_injectInteractionHook(controller));
+          },
+        ),
+      )
       ..addJavaScriptChannel(
         'YtsBridge',
         onMessageReceived: (JavaScriptMessage msg) {
@@ -76,6 +108,27 @@ class WebViewCardPool {
     }
 
     return slot;
+  }
+
+  Future<void> _injectInteractionHook(WebViewController controller) async {
+    const hookJs = '''
+      (function() {
+        if (window.__ytsInteractionHooked) return;
+        window.__ytsInteractionHooked = true;
+        var lastSent = 0;
+        window.addEventListener('pointerdown', function() {
+          var now = Date.now();
+          if (now - lastSent < 750) return;
+          lastSent = now;
+          if (window.YtsBridge && window.YtsBridge.postMessage) {
+            window.YtsBridge.postMessage('{"type":"interaction"}');
+          }
+        }, { passive: true, capture: true });
+      })();
+    ''';
+    try {
+      await controller.runJavaScript(hookJs);
+    } catch (_) {}
   }
 
   WebViewController controllerForPage(int pageIndex) {
@@ -125,6 +178,50 @@ class WebViewCardPool {
       } catch (_) {
         // Ignore if page is still loading.
       }
+    }
+  }
+
+  /// Re-activates the currently visible page (e.g., on wake from idle).
+  Future<void> resumeActivePage() => notifyActivePage(_activeIndex);
+
+  /// Forwards real-time TTS karaoke progress to the active HTML5 card.
+  Future<void> notifyKaraokeProgress(
+    int pageIndex,
+    KaraokeHighlightEvent event,
+  ) async {
+    if (pageIndex != _activeIndex) return;
+    final slot = _slots[pageIndex % slotCount];
+    if (slot.boundPageIndex != pageIndex) return;
+    final encoded = jsonEncode(event.toJson());
+    final js = '''
+      (function() {
+        var detail = $encoded;
+        if (window.ytsOnKaraokeProgress) { window.ytsOnKaraokeProgress(detail); }
+        window.dispatchEvent(new CustomEvent('yts:karaoke', { detail: detail }));
+      })();
+    ''';
+    try {
+      await slot.controller.runJavaScript(js);
+    } catch (_) {}
+  }
+
+  /// Broadcasts idle state (`active`, `sleepy`, `asleep`) to pooled cards.
+  Future<void> notifyIdleState(String state) async {
+    final encodedState = jsonEncode(state);
+    final js = '''
+      (function() {
+        var st = $encodedState;
+        if (window.ytsOnIdle) { window.ytsOnIdle(st); }
+        window.dispatchEvent(new CustomEvent('yts:idle', { detail: { state: st } }));
+      })();
+    ''';
+    for (final slot in _slots) {
+      try {
+        await slot.controller.runJavaScript(js);
+      } catch (_) {}
+    }
+    if (state == 'asleep') {
+      await pauseAllAudio();
     }
   }
 

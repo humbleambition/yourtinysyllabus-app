@@ -41,6 +41,7 @@ class ParentZoneScreen extends StatefulWidget {
     this.onOpenContributorJoin,
     this.entitlementService,
     this.onEntitlementUpdated,
+    this.availableTopics = const <String>{},
   });
 
   final AppSettings initialSettings;
@@ -67,6 +68,7 @@ class ParentZoneScreen extends StatefulWidget {
   final VoidCallback? onOpenContributorJoin;
   final EntitlementService? entitlementService;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
+  final Set<String> availableTopics;
 
   @override
   State<ParentZoneScreen> createState() => _ParentZoneScreenState();
@@ -81,6 +83,14 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     super.initState();
     _settings = widget.initialSettings;
     _tabIndex = widget.isParentDeviceHome ? 0 : 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant ParentZoneScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialSettings != oldWidget.initialSettings) {
+      _settings = widget.initialSettings;
+    }
   }
 
   void _applySettings(AppSettings updated) {
@@ -114,6 +124,9 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           providerFactory: widget.familyCloudProviderFactory,
           onOpenContributorJoin: widget.onOpenContributorJoin,
           isFamilyPro: widget.entitlementService?.hasFamilyPro() ?? true,
+          isFamilyProResolver: widget.entitlementService != null
+              ? () => widget.entitlementService!.hasFamilyPro()
+              : null,
           onOpenPaywall:
               widget.entitlementService != null ? _openPaywall : null,
         ),
@@ -185,6 +198,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
             ? ContentControlsTab(
                 settings: _settings,
                 profile: activeProfile,
+                availableTopics: widget.availableTopics,
                 onSettingsChanged: _applySettings,
                 onProfileChanged: (p) =>
                     _applySettings(_settings.updateProfile(p)),
