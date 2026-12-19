@@ -31,4 +31,3 @@ One-line summary: Single-card imports now refuse any card not marked "library", 
 • 2026-12-06 Gemini: Separated VPS library packs & private Family Cloud Drive pipelines + Caddy 2 `/packs/` endpoint + handoff doc; 55/55 tests green
 • 2026-12-06 Gemini: Shipped Phase 3 (Milestones 1–4), flutter analyze clean, 43/43 tests green, pushed to origin/main
 • 2026-12-06 Gemini: Phase 3 Milestone 3 committed & pushed (2-Tier RevenueCat Paywall, 7-day offline grace, Restore Purchases; 38/38 tests)
-• 2026-12-06 Gemini: Phase 3 Milestone 2 committed & pushed (Contributor Mode & Bucket 2 Auto-Offload; 35/35 tests)
