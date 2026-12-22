@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/goodnight_timer.dart';
 import 'core/kid_idle_controller.dart';
 import 'core/orientation_manager.dart';
+import 'core/parent_gate_session.dart';
 import 'core/wake_lock_controller.dart';
 import 'engine/graduation_policy.dart';
 import 'engine/presentation_engine.dart';
@@ -23,6 +24,7 @@ import 'player/voice_player.dart';
 import 'player/webview_card_pool.dart';
 import 'services/billing/billing_provider.dart';
 import 'services/billing/entitlement_service.dart';
+import 'services/billing/platform_store_adapters.dart';
 import 'services/family_cloud/cloud_drive_providers.dart';
 import 'services/family_cloud/family_cloud_models.dart';
 import 'services/family_cloud/family_cloud_provider.dart';
@@ -36,6 +38,7 @@ import 'storage/offline_storage_manager.dart';
 import 'storage/parent_studio_repository.dart';
 import 'ui/gate/goodnight_screen.dart';
 import 'ui/gate/parent_gate.dart';
+import 'ui/gate/parent_gate_guard.dart';
 import 'ui/onboarding/onboarding_flow.dart';
 import 'ui/parent/parent_zone_screen.dart';
 import 'ui/shell/kid_viewport_shell.dart';
@@ -101,6 +104,15 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   final Set<String> _playedFamilyCardsThisVisit = {};
   bool _handledInitialDeepLink = false;
   bool _parentGateInProgress = false;
+  bool _purchaseGateInProgress = false;
+
+  /// Proof that a grown-up just passed the Parent Gate. Buying, restoring and
+  /// managing a subscription all check it, also in Parent Device Mode.
+  final ParentGateSession _parentGateSession = ParentGateSession();
+  late final ParentGateGuard _parentGateGuard = ParentGateGuard(
+    session: _parentGateSession,
+    prompt: _promptParentGateForPurchase,
+  );
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
@@ -199,9 +211,13 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     );
     await _libraryPackManager!.initialize();
     _entitlementService = EntitlementService(
-      provider: widget.billingProvider ?? const RevenueCatBillingProvider(),
+      provider: widget.billingProvider ??
+          StoreBillingProvider(adapter: createPlatformStoreAdapter()),
       stateDir: Directory(p.join(_storageManager!.rootDir.path, 'billing')),
     );
+    _entitlementService!.onSnapshotChanged = (_) {
+      if (mounted) setState(() {});
+    };
     await _entitlementService!.initialize();
     unawaited(_entitlementService!.refresh());
 
@@ -466,6 +482,20 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
 
     await _reloadStudioCards();
     return result;
+  }
+
+  /// Parent Gate shown in front of a money action when clearance has run out
+  /// or was never given (Parent Device Mode opens with no gate).
+  Future<bool> _promptParentGateForPurchase(BuildContext context) async {
+    // Its own flag: the Parent Zone keeps _parentGateInProgress set for as
+    // long as it is open, and clearance can run out while a grown-up is in it.
+    if (_purchaseGateInProgress) return false;
+    _purchaseGateInProgress = true;
+    try {
+      return await ParentGateScreen.show(context, voicePlayer: _voicePlayer);
+    } finally {
+      _purchaseGateInProgress = false;
+    }
   }
 
   Future<void> _openProtectedDeepLinkJoin(String initialLink) async {
@@ -926,6 +956,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         voicePlayer: _voicePlayer,
       );
       if (!passed || !mounted) return;
+      _parentGateSession.grant();
 
       if (resumeFromGoodnight) {
         setState(() {
@@ -964,6 +995,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             familyCloudProviderFactory: widget.familyCloudProviderFactory,
             onOpenContributorJoin: () => unawaited(_openJoinContributor()),
             entitlementService: _entitlementService,
+            parentGateGuard: _parentGateGuard,
             availableTopics: _availableTopics,
           ),
         ),
@@ -972,6 +1004,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         unawaited(_wakeLock.markCardActive());
       }
     } finally {
+      // Leaving the Parent Zone ends the clearance.
+      _parentGateSession.revoke();
       _parentGateInProgress = false;
       if (mounted) {
         _syncIdleMonitor();
@@ -984,6 +1018,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     WidgetsBinding.instance.removeObserver(this);
     _goodnightTimer.dispose();
     _idleController.dispose();
+    unawaited(_entitlementService?.dispose());
     if (_familySyncService != null) {
       _disposeProvider(_familySyncService!.provider);
     }
@@ -1002,6 +1037,11 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      // The store's own purchase sheet only makes the app inactive; clearance
+      // ends when the app really leaves the screen.
+      if (state != AppLifecycleState.inactive) {
+        _parentGateSession.revoke();
+      }
       _idleController.pause();
       unawaited(_wakeLock.onAppBackgrounded());
       unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
@@ -1099,6 +1139,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               familyCloudProviderFactory: widget.familyCloudProviderFactory,
               onOpenContributorJoin: () => unawaited(_openJoinContributor()),
               entitlementService: _entitlementService,
+              parentGateGuard: _parentGateGuard,
               availableTopics: _availableTopics,
               isParentDeviceHome: true,
               onPreviewKidFeed: () {

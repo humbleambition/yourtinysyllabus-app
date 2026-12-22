@@ -20,6 +20,8 @@ class OfferingPackage {
     required this.priceString,
     required this.periodLabel,
     this.savingsBadge,
+    this.freeTrialDays,
+    this.available = true,
   });
 
   final String packageId;
@@ -30,6 +32,39 @@ class OfferingPackage {
   final String priceString;
   final String periodLabel;
   final String? savingsBadge;
+
+  /// Length of the free trial the store offers this family, when it says so.
+  final int? freeTrialDays;
+
+  /// `false` when the store did not confirm this product, so it must not be
+  /// sold: the price shown would only be a guess.
+  final bool available;
+
+  OfferingPackage copyWith({
+    String? priceString,
+    int? freeTrialDays,
+    bool? available,
+  }) {
+    return OfferingPackage(
+      packageId: packageId,
+      productId: productId,
+      tier: tier,
+      period: period,
+      title: title,
+      priceString: priceString ?? this.priceString,
+      periodLabel: periodLabel,
+      savingsBadge: savingsBadge,
+      freeTrialDays: freeTrialDays ?? this.freeTrialDays,
+      available: available ?? this.available,
+    );
+  }
+
+  static OfferingPackage? forProductId(String productId) {
+    for (final pkg in defaultOfferings) {
+      if (pkg.productId == productId) return pkg;
+    }
+    return null;
+  }
 
   static const List<OfferingPackage> defaultOfferings = [
     OfferingPackage(
@@ -82,6 +117,9 @@ class EntitlementSnapshot {
     this.expiresAt,
     required this.lastVerifiedAt,
     this.offlineGraceDays = 7,
+    this.trialEndsAt,
+    this.pendingProductId,
+    this.pendingSince,
   });
 
   factory EntitlementSnapshot.free({DateTime? now}) => EntitlementSnapshot(
@@ -94,6 +132,36 @@ class EntitlementSnapshot {
   final DateTime? expiresAt;
   final DateTime lastVerifiedAt;
   final int offlineGraceDays;
+
+  /// End of the free trial, when the current period is one.
+  final DateTime? trialEndsAt;
+
+  /// A purchase the store has not finished yet (Ask to Buy, a slow payment).
+  /// It unlocks nothing until the store confirms it.
+  final String? pendingProductId;
+  final DateTime? pendingSince;
+
+  /// A pending purchase is shown for this long, then quietly forgotten.
+  static const Duration pendingShownFor = Duration(days: 7);
+
+  bool hasPendingPurchaseAt(DateTime now) {
+    final since = pendingSince;
+    if (pendingProductId == null || since == null) return false;
+    return now.difference(since) < pendingShownFor;
+  }
+
+  bool isInTrialAt(DateTime now) {
+    final end = trialEndsAt;
+    return end != null && now.isBefore(end) && isActiveAt(now);
+  }
+
+  EntitlementStatus statusAt(DateTime now) {
+    if (tier == SubscriptionTier.free) return EntitlementStatus.free;
+    if (!isActiveAt(now)) return EntitlementStatus.expired;
+    if (isInOfflineGraceAt(now)) return EntitlementStatus.offlineGrace;
+    if (isInTrialAt(now)) return EntitlementStatus.trial;
+    return EntitlementStatus.active;
+  }
 
   /// Returns `true` if the subscription is currently valid (either unexpired or
   /// within the [offlineGraceDays] window since [expiresAt] and [lastVerifiedAt]).
@@ -136,6 +204,10 @@ class EntitlementSnapshot {
     DateTime? expiresAt,
     DateTime? lastVerifiedAt,
     int? offlineGraceDays,
+    DateTime? trialEndsAt,
+    String? pendingProductId,
+    DateTime? pendingSince,
+    bool clearPending = false,
   }) {
     return EntitlementSnapshot(
       tier: tier ?? this.tier,
@@ -143,6 +215,10 @@ class EntitlementSnapshot {
       expiresAt: expiresAt ?? this.expiresAt,
       lastVerifiedAt: lastVerifiedAt ?? this.lastVerifiedAt,
       offlineGraceDays: offlineGraceDays ?? this.offlineGraceDays,
+      trialEndsAt: trialEndsAt ?? this.trialEndsAt,
+      pendingProductId:
+          clearPending ? null : pendingProductId ?? this.pendingProductId,
+      pendingSince: clearPending ? null : pendingSince ?? this.pendingSince,
     );
   }
 
@@ -153,6 +229,9 @@ class EntitlementSnapshot {
         'expiresAt': expiresAt?.toIso8601String(),
         'lastVerifiedAt': lastVerifiedAt.toIso8601String(),
         'offlineGraceDays': offlineGraceDays,
+        'trialEndsAt': trialEndsAt?.toIso8601String(),
+        'pendingProductId': pendingProductId,
+        'pendingSince': pendingSince?.toIso8601String(),
       };
 
   factory EntitlementSnapshot.fromJson(Map<String, dynamic> json) {
@@ -170,6 +249,89 @@ class EntitlementSnapshot {
           DateTime.tryParse((json['lastVerifiedAt'] ?? '').toString()) ??
               DateTime.now(),
       offlineGraceDays: (json['offlineGraceDays'] as num?)?.toInt() ?? 7,
+      trialEndsAt: json['trialEndsAt'] != null
+          ? DateTime.tryParse(json['trialEndsAt'].toString())
+          : null,
+      pendingProductId: json['pendingProductId']?.toString(),
+      pendingSince: json['pendingSince'] != null
+          ? DateTime.tryParse(json['pendingSince'].toString())
+          : null,
     );
   }
+}
+
+/// Where a family's plan stands at a given moment.
+enum EntitlementStatus {
+  free,
+  trial,
+  active,
+  offlineGrace,
+  expired,
+}
+
+/// How a buy, restore or manage request ended. Every request ends in exactly
+/// one of these; none of them throws at the screen.
+enum BillingOutcomeStatus {
+  purchased,
+  restored,
+  nothingToRestore,
+
+  /// The store took the request but has not finished it (Ask to Buy, a slow
+  /// payment). Nothing is unlocked yet.
+  pending,
+  cancelled,
+  failed,
+  storeUnavailable,
+
+  /// The Parent Gate was not cleared, so the store was never contacted.
+  gateRequired,
+  manageOpened,
+  manageInstructions,
+}
+
+class BillingOutcome {
+  const BillingOutcome({
+    required this.status,
+    required this.snapshot,
+    required this.message,
+    this.errorCode,
+  });
+
+  final BillingOutcomeStatus status;
+  final EntitlementSnapshot snapshot;
+
+  /// Plain words for the grown-up. Never a raw error.
+  final String message;
+
+  /// Short technical code for logs and tests; never shown as the message.
+  final String? errorCode;
+
+  bool get isSuccess =>
+      status == BillingOutcomeStatus.purchased ||
+      status == BillingOutcomeStatus.restored ||
+      status == BillingOutcomeStatus.manageOpened;
+
+  bool get isProblem =>
+      status == BillingOutcomeStatus.failed ||
+      status == BillingOutcomeStatus.storeUnavailable ||
+      status == BillingOutcomeStatus.gateRequired;
+}
+
+enum BillingErrorKind {
+  cancelled,
+  pending,
+  storeUnavailable,
+  productUnavailable,
+  failed,
+}
+
+/// Raised by a [BillingProvider] when a store request does not end in a plan.
+class BillingException implements Exception {
+  const BillingException(this.kind, {this.code});
+
+  final BillingErrorKind kind;
+  final String? code;
+
+  @override
+  String toString() => 'BillingException(${kind.name}${code == null ? '' : ', $code'})';
 }

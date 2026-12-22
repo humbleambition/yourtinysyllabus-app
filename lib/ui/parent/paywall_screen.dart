@@ -2,19 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
+import '../gate/parent_gate_guard.dart';
 
 /// Locked 2-Tier Paywall screen (Core vs. Family Pro) strictly behind the
 /// Parent Gate. Includes Monthly/Annual toggle, transparent 2026 App Store /
 /// Google Play subscription disclosures, offline grace indicator, and Restore
 /// Purchases. Remote Contributor Mode remains 100% Free.
+///
+/// Buy, Restore and Manage each ask the [parentGateGuard] first; the screen
+/// cannot be built without one. Nothing here opens a link out of the app.
 class PaywallScreen extends StatefulWidget {
   const PaywallScreen({
     super.key,
     required this.entitlementService,
+    required this.parentGateGuard,
     this.onEntitlementUpdated,
   });
 
   final EntitlementService entitlementService;
+  final ParentGateGuard parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
   @override
@@ -52,55 +58,74 @@ class _PaywallScreenState extends State<PaywallScreen> {
     return null;
   }
 
+  /// Shows the Parent Gate when clearance has run out. Returns `false`, with
+  /// a note on screen, when the grown-up did not pass it.
+  Future<bool> _clearGate() async {
+    final cleared = await widget.parentGateGuard.ensureCleared(context);
+    if (!cleared && mounted) {
+      setState(() {
+        _statusMessage = 'Ask a grown-up: the Parent Gate must be passed first.';
+        _statusIsError = true;
+      });
+    }
+    return cleared;
+  }
+
+  void _showOutcome(BillingOutcome outcome) {
+    widget.onEntitlementUpdated?.call(outcome.snapshot);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusMessage = outcome.message;
+      _statusIsError = outcome.isProblem;
+    });
+  }
+
   Future<void> _purchase(OfferingPackage pkg) async {
+    if (_busy || !await _clearGate() || !mounted) return;
     setState(() {
       _busy = true;
       _statusMessage = null;
     });
-    try {
-      final updated = await widget.entitlementService.purchase(pkg);
-      widget.onEntitlementUpdated?.call(updated);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Subscribed to ${pkg.title} (${pkg.priceString}${pkg.periodLabel})!';
-        _statusIsError = false;
-      });
-    } catch (err) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Purchase unavailable: $err';
-        _statusIsError = true;
-      });
-    }
+    _showOutcome(
+      await widget.entitlementService.purchase(
+        pkg,
+        gate: widget.parentGateGuard.session,
+      ),
+    );
   }
 
   Future<void> _restore() async {
+    if (_busy || !await _clearGate() || !mounted) return;
     setState(() {
       _busy = true;
       _statusMessage = null;
     });
-    try {
-      final restored = await widget.entitlementService.restore();
-      widget.onEntitlementUpdated?.call(restored);
-      if (!mounted) return;
-      final tier = restored.effectiveTierAt(DateTime.now());
-      setState(() {
-        _busy = false;
-        _statusMessage = tier == SubscriptionTier.free
-            ? 'No active subscription found to restore.'
-            : 'Purchases restored! Active plan: ${_tierLabel(tier)}.';
-        _statusIsError = false;
-      });
-    } catch (err) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _statusMessage = 'Restore failed: $err';
-        _statusIsError = true;
-      });
-    }
+    _showOutcome(
+      await widget.entitlementService.restore(
+        gate: widget.parentGateGuard.session,
+      ),
+    );
+  }
+
+  Future<void> _manage() async {
+    if (_busy || !await _clearGate() || !mounted) return;
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    _showOutcome(
+      await widget.entitlementService.manageSubscription(
+        gate: widget.parentGateGuard.session,
+      ),
+    );
+  }
+
+  String? _trialNote(OfferingPackage pkg) {
+    final days = pkg.freeTrialDays;
+    if (days == null || days <= 0) return null;
+    return '$days-day free trial, then ${pkg.priceString}${pkg.periodLabel}. '
+        'Cancel any time before the trial ends and nothing is charged.';
   }
 
   String _tierLabel(SubscriptionTier tier) => switch (tier) {
@@ -114,6 +139,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
     final now = DateTime.now();
     final activeTier = widget.entitlementService.effectiveTier(now: now);
     final inGrace = widget.entitlementService.isInOfflineGrace(now: now);
+    final inTrial = widget.entitlementService.isInTrial(now: now);
+    final pending = widget.entitlementService.hasPendingPurchase(now: now);
+    final storeReady = _offerings.any((pkg) => pkg.available);
     final corePkg = _packageFor(SubscriptionTier.core);
     final proPkg = _packageFor(SubscriptionTier.familyPro);
 
@@ -148,7 +176,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
                       child: Text(
                         inGrace
                             ? 'Active Plan: ${_tierLabel(activeTier)} (7-day Offline Grace Period active — connect to Wi-Fi to refresh)'
-                            : 'Active Plan: ${_tierLabel(activeTier)}',
+                            : inTrial
+                                ? 'Active Plan: ${_tierLabel(activeTier)} (free trial)'
+                                : 'Active Plan: ${_tierLabel(activeTier)}',
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF14532D),
@@ -156,6 +186,51 @@ class _PaywallScreenState extends State<PaywallScreen> {
                       ),
                     ),
                   ],
+                ),
+              ),
+            ),
+          if (activeTier != SubscriptionTier.free)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('paywall-manage-btn'),
+                onPressed: _busy ? null : _manage,
+                icon: const Icon(Icons.settings_outlined, size: 18),
+                label: const Text('Manage or cancel subscription'),
+              ),
+            ),
+          if (pending && activeTier == SubscriptionTier.free)
+            Card(
+              key: const ValueKey('paywall-pending-card'),
+              color: const Color(0xFFFEF3C7),
+              child: const Padding(
+                padding: EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Icon(Icons.hourglass_top_rounded, color: Color(0xFFB45309)),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'A purchase is waiting for approval or payment. Nothing is unlocked until the store confirms it.',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF78350F),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (!storeReady)
+            const Padding(
+              key: ValueKey('paywall-store-unavailable'),
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'The store cannot be reached right now, so plans cannot be bought. Check the connection and open this page again.',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFB45309),
                 ),
               ),
             ),
@@ -197,7 +272,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 '7-day offline grace period for flights & road trips',
               ],
               buttonKey: const ValueKey('paywall-buy-core-btn'),
-              busy: _busy,
+              busy: _busy || !corePkg.available,
+              trialNote: _trialNote(corePkg),
               onSelect: () => _purchase(corePkg),
             ),
           const SizedBox(height: 14),
@@ -221,7 +297,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 'Bucket 2 Auto-Offload keeps child tablets never full',
               ],
               buttonKey: const ValueKey('paywall-buy-pro-btn'),
-              busy: _busy,
+              busy: _busy || !proPkg.available,
+              trialNote: _trialNote(proPkg),
               onSelect: () => _purchase(proPkg),
             ),
 
@@ -229,6 +306,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
             const SizedBox(height: 14),
             Text(
               _statusMessage!,
+              key: const ValueKey('paywall-status-text'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontWeight: FontWeight.w700,
@@ -272,6 +350,7 @@ class _TierCard extends StatelessWidget {
     required this.busy,
     required this.onSelect,
     this.badge,
+    this.trialNote,
   });
 
   final Key cardKey;
@@ -280,6 +359,7 @@ class _TierCard extends StatelessWidget {
   final String price;
   final String periodLabel;
   final String? badge;
+  final String? trialNote;
   final bool highlighted;
   final bool isCurrent;
   final List<String> features;
@@ -376,6 +456,17 @@ class _TierCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (trialNote != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                trialNote!,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF3730A3),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             ...features.map(
               (f) => Padding(

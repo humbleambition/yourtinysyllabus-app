@@ -229,6 +229,136 @@ void main() {
       }
     });
 
+    test('billing: only the stores\' own purchase plugin, no links out, no ids sent, and every money path takes the gate', () {
+      // The one store SDK is Flutter's own in_app_purchase (StoreKit and Play
+      // Billing). Third-party billing or paywall SDKs would send purchase
+      // data to another company.
+      final pubspec = File('pubspec.yaml').readAsStringSync().toLowerCase();
+      for (final pkg in [
+        'purchases_flutter',
+        'purchases_ui_flutter',
+        'adapty',
+        'qonversion',
+        'glassfy',
+        'superwall',
+        'flutter_stripe',
+        'flutter_inapp_purchase',
+      ]) {
+        expect(pubspec.contains(pkg), isFalse, reason: '$pkg in pubspec.yaml');
+      }
+      expect(pubspec, contains('in_app_purchase:'));
+
+      // Billing code and the paywall open no link, and attach no account,
+      // profile or device id to a purchase.
+      final billingFiles = <File>[
+        ...Directory('lib/services/billing')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart')),
+        File('lib/ui/parent/paywall_screen.dart'),
+        File('lib/core/parent_gate_session.dart'),
+        File('lib/ui/gate/parent_gate_guard.dart'),
+      ];
+      expect(billingFiles.length, greaterThan(6));
+      for (final file in billingFiles) {
+        final content = file.readAsStringSync();
+        for (final word in [
+          'http://',
+          'https://',
+          'url_launcher',
+          'launchUrl',
+          'share_plus',
+          'applicationUserName:',
+          'appAccountToken:',
+          'obfuscatedProfileId:',
+          'obfuscatedAccountId:',
+          'package:http',
+          'HttpClient',
+        ]) {
+          expect(content.contains(word), isFalse,
+              reason: '$word found in ${file.path}');
+        }
+      }
+
+      // The paywall cannot be built without a gate guard, and is only ever
+      // pushed after the guard said yes.
+      final paywall =
+          File('lib/ui/parent/paywall_screen.dart').readAsStringSync();
+      expect(paywall, contains('required this.parentGateGuard'));
+      final dartFiles = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))
+          .toList();
+      var paywallPushes = 0;
+      for (final file in dartFiles) {
+        final content = file.readAsStringSync();
+        final path = file.path.replaceAll('\\', '/');
+        for (final match in RegExp(r'=> PaywallScreen\(').allMatches(content)) {
+          paywallPushes++;
+          final before = content.substring(0, match.start);
+          final method = before.substring(before.lastIndexOf('_openPaywall()'));
+          expect(method, contains('guard.ensureCleared(context)'),
+              reason: 'paywall pushed without the gate in $path');
+          final after = content.substring(match.start, match.start + 200);
+          expect(after, contains('parentGateGuard: guard'), reason: path);
+        }
+
+        // The entitlement service's money calls live only on the parent side
+        // and always hand over the gate session.
+        for (final call in [
+          'entitlementService.purchase(',
+          'entitlementService.restore(',
+          'entitlementService.manageSubscription(',
+          'service.restore(',
+        ]) {
+          for (final match in call.allMatches(content)) {
+            expect(path.contains('lib/ui/parent/'), isTrue,
+                reason: '$call outside the parent side: $path');
+            final args = content.substring(match.start, match.start + 160);
+            expect(args, contains('gate:'), reason: '$call without gate: $path');
+          }
+        }
+      }
+      expect(paywallPushes, 2);
+
+      // In the service every money method checks the gate before the store.
+      final service = File('lib/services/billing/entitlement_service.dart')
+          .readAsStringSync();
+      for (final method in [
+        'Future<BillingOutcome> purchase(',
+        'Future<BillingOutcome> restore(',
+        'Future<BillingOutcome> manageSubscription(',
+      ]) {
+        final body = service.substring(service.indexOf(method));
+        final gateAt = body.indexOf('if (!gate.isCleared)');
+        final storeAt = body.indexOf('provider.');
+        expect(gateAt, greaterThan(0), reason: method);
+        expect(storeAt, greaterThan(gateAt), reason: method);
+      }
+
+      // The app grants clearance in one place only, after the gate passed,
+      // and takes it back when the Parent Zone closes or the app is hidden.
+      final app = File('lib/app.dart').readAsStringSync();
+      expect('_parentGateSession.grant()'.allMatches(app).length, 1);
+      final zone =
+          app.substring(app.indexOf('Future<void> _openParentGateAndZone'));
+      expect(zone.indexOf('_parentGateSession.grant()'),
+          greaterThan(zone.indexOf('if (!passed || !mounted) return;')));
+      expect(zone.indexOf('_parentGateSession.grant()'),
+          lessThan(zone.indexOf('ParentZoneScreen(')));
+      expect('_parentGateSession.revoke()'.allMatches(app).length, 2);
+      expect('parentGateGuard: _parentGateGuard'.allMatches(app).length, 2);
+      expect('ParentZoneScreen('.allMatches(app).length, 2);
+
+      // Android asks for no extra permission by hand; the billing permission
+      // comes from the plugin and the ad id stays stripped.
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest.contains('READ_PHONE_STATE'), isFalse);
+      expect(manifest, contains('com.google.android.gms.permission.AD_ID'));
+    });
+
     test('es is neutral Latin American Spanish and zh-TW is Taiwan Mandarin with Zhuyin', () {
       expect(VoicePlayer.normalizeLocale('es'), 'es-MX');
       expect(VoicePlayer.normalizeLocale('es-ES'), 'es-MX');

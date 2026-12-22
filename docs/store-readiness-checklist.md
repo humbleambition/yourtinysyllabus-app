@@ -45,15 +45,16 @@ This document summarizes the privacy, COPPA, Apple Kids Category, and Google Pla
 
 ---
 
-## 4. RevenueCat & StoreKit / Play Billing Release Setup (Waiting on Live Keys)
+## 4. StoreKit / Play Billing Release Setup (Waiting on Store Products and a Device Test)
 
-1. Create four auto-renewable subscription products in **App Store Connect** and **Google Play Console**:
-   - `yts_core_monthly` / `yts_core_annual` → RevenueCat entitlement: `core`
-   - `yts_family_pro_monthly` / `yts_family_pro_annual` → RevenueCat entitlement: `family_pro`
-2. In RevenueCat, disable IDFA/AD_ID collection and use anonymous App User IDs only.
-3. Build release binaries with `--dart-define` (never commit keys to Git):
-   ```bash
-   flutter build ipa --release --dart-define=RC_IOS_API_KEY=<YOUR_IOS_KEY>
-   flutter build appbundle --release --dart-define=RC_ANDROID_API_KEY=<YOUR_ANDROID_KEY>
-   ```
-4. `ios/Runner/PrivacyInfo.xcprivacy` is registered in `ios/Runner.xcodeproj/project.pbxproj` (`Runner` **Copy Bundle Resources** phase) — verify in Xcode before archiving.
+The app talks to the App Store and Google Play directly through Flutter's own `in_app_purchase` plugin (StoreKit 2 on iOS, Play Billing on Android). There is no billing server, no third-party billing SDK and no API key to manage, so the "Data Not Collected" answers above stay true. Guards: `docs/guards.md` (A-GATE-2, A-BILL-1 to A-BILL-3).
+
+1. Create four auto-renewable subscription products with exactly these ids in **App Store Connect** and **Google Play Console**:
+   - `yts_core_monthly` / `yts_core_annual` → Core
+   - `yts_family_pro_monthly` / `yts_family_pro_annual` → Family Pro
+2. App Store Connect: put all four in **one subscription group**, Family Pro ranked above Core, so moving between plans replaces the old one. Xcode: add the **In-App Purchase** capability to the Runner target.
+3. Google Play Console: one base plan per product. The app replaces the old plan itself when a family moves between plans. A free trial, if wanted, is an offer on the base plan (Play) or an introductory offer (App Store); the paywall shows the trial length when the store reports it (Play today; on iOS the plan shows as a free trial once it has started).
+4. Prices on the paywall come from the store. The prices written in the app are only a fallback label and are never sold: if the store does not confirm a product, its button is switched off.
+5. Test on real devices before release (cannot be done on Windows): buy, cancel the sheet, Ask to Buy / slow payment (pending), restore on a second device, move Core → Family Pro, refund, and seven days offline. Use a sandbox Apple ID and a Play licence tester.
+6. A plan bought on iPhone does not unlock an Android device (and the other way round): each store only knows its own purchases, and the app has no accounts.
+7. `ios/Runner/PrivacyInfo.xcprivacy` is registered in `ios/Runner.xcodeproj/project.pbxproj` (`Runner` **Copy Bundle Resources** phase) — verify in Xcode before archiving.

@@ -6,6 +6,7 @@ import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
+import '../gate/parent_gate_guard.dart';
 import 'paywall_screen.dart';
 
 /// Parent Zone Tab 4: "Suggest a Topic or Game" (strictly anonymous) +
@@ -19,6 +20,7 @@ class SuggestAndAboutTab extends StatefulWidget {
     required this.suggestionService,
     required this.onSettingsChanged,
     this.entitlementService,
+    this.parentGateGuard,
     this.onEntitlementUpdated,
   });
 
@@ -27,6 +29,9 @@ class SuggestAndAboutTab extends StatefulWidget {
   final SuggestionService suggestionService;
   final void Function(AppSettings updated) onSettingsChanged;
   final EntitlementService? entitlementService;
+
+  /// Stands in front of the paywall and Restore. Without it neither opens.
+  final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
   @override
@@ -78,6 +83,42 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
         parentMessenger: ScaffoldMessenger.maybeOf(context),
       ),
     );
+  }
+
+  Future<void> _openPaywall() async {
+    final service = widget.entitlementService;
+    final guard = widget.parentGateGuard;
+    if (service == null || guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PaywallScreen(
+          entitlementService: service,
+          parentGateGuard: guard,
+          onEntitlementUpdated: (snap) {
+            widget.onEntitlementUpdated?.call(snap);
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _restorePurchases() async {
+    final service = widget.entitlementService;
+    final guard = widget.parentGateGuard;
+    if (service == null || guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
+    final outcome = await service.restore(gate: guard.session);
+    widget.onEntitlementUpdated?.call(outcome.snapshot);
+    if (!mounted) return;
+    setState(() {});
+    if (outcome.isProblem) {
+      _showInfoDialog('Restore Purchases', outcome.message);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(outcome.message)));
+    }
   }
 
   void _showInfoDialog(String title, String body) {
@@ -167,7 +208,8 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
         Card(
           child: Column(
             children: [
-              if (widget.entitlementService != null) ...[
+              if (widget.entitlementService != null &&
+                  widget.parentGateGuard != null) ...[
                 ListTile(
                   key: const ValueKey('about-manage-plan-tile'),
                   leading: const Icon(Icons.workspace_premium_rounded,
@@ -183,19 +225,7 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
                     },
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => PaywallScreen(
-                          entitlementService: widget.entitlementService!,
-                          onEntitlementUpdated: (snap) {
-                            widget.onEntitlementUpdated?.call(snap);
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                      ),
-                    );
-                  },
+                  onTap: _openPaywall,
                 ),
                 const Divider(height: 1),
               ],
@@ -206,32 +236,7 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
                 subtitle: const Text(
                   'Restore Core or Family Pro from App Store / Google Play',
                 ),
-                onTap: () async {
-                  final service = widget.entitlementService;
-                  if (service == null) return;
-                  try {
-                    final restored = await service.restore();
-                    widget.onEntitlementUpdated?.call(restored);
-                    if (!context.mounted) return;
-                    final tier = restored.effectiveTierAt(DateTime.now());
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          tier == SubscriptionTier.free
-                              ? 'No active purchases found to restore.'
-                              : 'Restored plan: ${tier.name}',
-                        ),
-                      ),
-                    );
-                    setState(() {});
-                  } catch (err) {
-                    if (!context.mounted) return;
-                    _showInfoDialog(
-                      'Restore Purchases',
-                      'Could not reach store right now: $err',
-                    );
-                  }
-                },
+                onTap: _restorePurchases,
               ),
               const Divider(height: 1),
               ListTile(

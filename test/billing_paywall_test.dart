@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:your_tiny_syllabus/core/parent_gate_session.dart';
 import 'package:your_tiny_syllabus/services/billing/billing_provider.dart';
 import 'package:your_tiny_syllabus/services/billing/entitlement_models.dart';
 import 'package:your_tiny_syllabus/services/billing/entitlement_service.dart';
+import 'package:your_tiny_syllabus/ui/gate/parent_gate_guard.dart';
 import 'package:your_tiny_syllabus/ui/parent/paywall_screen.dart';
 
 void main() {
@@ -78,7 +80,7 @@ void main() {
       await service.initialize();
       expect(service.hasFamilyPro(now: now), isFalse);
 
-      await service.restore(now: now);
+      await service.restore(gate: ParentGateSession()..grant(), now: now);
       expect(service.hasFamilyPro(now: now), isTrue);
     });
   });
@@ -114,6 +116,10 @@ void main() {
         MaterialApp(
           home: PaywallScreen(
             entitlementService: service,
+            parentGateGuard: ParentGateGuard(
+              session: ParentGateSession()..grant(),
+              prompt: (_) async => false,
+            ),
             onEntitlementUpdated: (s) => latest = s,
           ),
         ),

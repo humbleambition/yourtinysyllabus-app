@@ -1,26 +1,32 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-18 23:15 by Claude
+Updated: 2026-12-19 18:50 by Claude
 State: waiting on Jen
-One-line summary: Single-card imports now refuse any card not marked "library", including cards with no state; all work so far is committed and pushed to GitHub. Analyze is clean and 131/131 tests pass.
+One-line summary: The app can now sell Core and Family Pro through the App Store and Google Play directly, with every money action behind the Parent Gate; it is committed on a side branch (feat/store-billing-parent-gate, not pushed, not yet on main) and has not been tried on a real device. Analyze is clean and 164/164 tests pass.
 
 ## Done this session
-• A single card imported as a ZIP must now say "library" itself; a missing state or a missing manifest is refused
-• Cards from a pack may leave the state out of their ZIP only because the pack list already says "library"; a ZIP naming any other state is still refused
-• The card reader now treats a card with no state as a draft; only the sample cards built into the app may skip it, and a test checks them
-• docs/guards.md now spells out that one exception
-• Committed all the uncommitted work in one commit and pushed it to GitHub
+• Store billing: one wrapper for the App Store and Google Play using Flutter's own purchase plugin, plus a fake store for tests and local runs; the RevenueCat stub is gone
+• Buying, restoring and managing a plan now end in a plain message for every case: bought, trial started, waiting for approval, cancelled, failed, store unreachable
+• Parent Gate: opening the paywall, buying, restoring and managing a plan all need a gate passed in the last 10 minutes, also in Parent Device Mode
+• Paywall shows the store's own price and trial length, will not sell a product the store did not confirm, and opens no link out of the app
+• 33 new tests; docs/guards.md has the new rules (A-GATE-2, A-BILL-1 to 3); docs/store-readiness-checklist.md section 4 rewritten
 
 ## Next step
-• Build the pack exporter in the content repo so the first library packs can reach the VPS
+• Jen creates the four subscription products in both stores, then a device test of buy, cancel, pending, restore, upgrade and refund (steps in docs/store-readiness-checklist.md, section 4)
 
 ## Waiting on Jen
-• When the pack exporter is built: whether card ZIPs should also carry state "library" inside them (the app does not need it yet)
-• Carried over: repeat cap numbers, level-to-age bands, live RevenueCat keys, TestFlight on-device test, first library packs on the VPS
+• Say whether to merge feat/store-billing-parent-gate into main and push
+• Confirm direct store billing instead of RevenueCat (keeps "Data Not Collected" true; no keys needed)
+• Parent Device Mode opens settings, Family Cloud and invites with no gate; only money is gated there now. Gate the whole Parent Zone there too?
+• Whether to offer a free trial, and how long
+• A plan bought on iPhone does not unlock Android (no accounts). Accept, or plan for it?
+• Carried over: store products, TestFlight and Play on-device test, repeat cap numbers, level-to-age bands, first library packs on the VPS, pack exporter question (state "library" inside card ZIPs)
 
 ## Blockers
-• The pack exporter does not exist yet in the content repo (see docs/vps-packs-and-family-sync.md, "Waiting on the content repo")
+• Real purchases cannot be tested until the store products exist and a device build is made (needs Jen's store accounts and a Mac for iOS)
+• The pack exporter does not exist yet in the content repo (see docs/vps-packs-and-family-sync.md)
 
 ## Log
+• 2026-12-19 Claude: Direct App Store / Google Play billing wrapper, fake store, restore and manage flows, Parent Gate on all money actions; Android debug build OK; 164/164 tests green; on branch feat/store-billing-parent-gate, not pushed
 • 2026-12-18 Claude: Pushed to GitHub
 • 2026-12-18 Claude: Single-card ZIP imports and the card reader now fail closed on a missing state; guards doc updated; everything committed; 131/131 tests green
 • 2026-12-18 Claude: Check-only pass on pack checks, store guards and zh-TW / es-MX rules; analyze clean, 130/130 tests green, no changes
@@ -30,4 +36,3 @@ One-line summary: Single-card imports now refuse any card not marked "library", 
 • 2026-12-17 Claude: Ladder prerequisites, difficulty levels, level-count readout, cross-session no-repeat test; 66/66 tests green
 • 2026-12-06 Gemini: Separated VPS library packs & private Family Cloud Drive pipelines + Caddy 2 `/packs/` endpoint + handoff doc; 55/55 tests green
 • 2026-12-06 Gemini: Shipped Phase 3 (Milestones 1–4), flutter analyze clean, 43/43 tests green, pushed to origin/main
-• 2026-12-06 Gemini: Phase 3 Milestone 3 committed & pushed (2-Tier RevenueCat Paywall, 7-day offline grace, Restore Purchases; 38/38 tests)
