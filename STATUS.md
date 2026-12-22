@@ -1,26 +1,27 @@
 # STATUS: yourtinysyllabus-app
-Updated: 2026-12-18 23:15 by Claude
+Updated: 2026-12-22 14:15 by Claude
 State: waiting on Jen
-One-line summary: Single-card imports now refuse any card not marked "library", including cards with no state; all work so far is committed and pushed to GitHub. Analyze is clean and 131/131 tests pass.
+One-line summary: Shared rules for Claude and Antigravity are committed on the branch docs/dual-agent-routing (from main, not pushed). The store billing work is finished but still waits on its own branch, feat/store-billing-parent-gate; its full status is in that branch's STATUS.md.
 
 ## Done this session
-• A single card imported as a ZIP must now say "library" itself; a missing state or a missing manifest is refused
-• Cards from a pack may leave the state out of their ZIP only because the pack list already says "library"; a ZIP naming any other state is still refused
-• The card reader now treats a card with no state as a draft; only the sample cards built into the app may skip it, and a test checks them
-• docs/guards.md now spells out that one exception
-• Committed all the uncommitted work in one commit and pushed it to GitHub
+• Added AGENTS.md (shared rules) with one-line CLAUDE.md and GEMINI.md pointing to it
+• Added STATUS-gemini.md so each tool has its own status file
+• Turned off Claude's online connectors for this project, on this computer only
+• No app code or tests changed, so the tests were not run
 
 ## Next step
-• Build the pack exporter in the content repo so the first library packs can reach the VPS
+• Merge docs/dual-agent-routing into main, then bring main into the billing branch
 
 ## Waiting on Jen
-• When the pack exporter is built: whether card ZIPs should also carry state "library" inside them (the app does not need it yet)
-• Carried over: repeat cap numbers, level-to-age bands, live RevenueCat keys, TestFlight on-device test, first library packs on the VPS
+• Say whether to merge and push docs/dual-agent-routing
+• Say whether to merge and push feat/store-billing-parent-gate (its other open questions are in that branch's STATUS.md)
+• Carried over: repeat cap numbers, level-to-age bands, TestFlight on-device test, first library packs on the VPS, whether card ZIPs should also carry state "library"
 
 ## Blockers
 • The pack exporter does not exist yet in the content repo (see docs/vps-packs-and-family-sync.md, "Waiting on the content repo")
 
 ## Log
+• 2026-12-22 Claude: Two-agent setup (AGENTS.md, CLAUDE.md, GEMINI.md, STATUS-gemini.md) on branch docs/dual-agent-routing; docs only
 • 2026-12-18 Claude: Pushed to GitHub
 • 2026-12-18 Claude: Single-card ZIP imports and the card reader now fail closed on a missing state; guards doc updated; everything committed; 131/131 tests green
 • 2026-12-18 Claude: Check-only pass on pack checks, store guards and zh-TW / es-MX rules; analyze clean, 130/130 tests green, no changes
@@ -30,4 +31,3 @@ One-line summary: Single-card imports now refuse any card not marked "library", 
 • 2026-12-17 Claude: Ladder prerequisites, difficulty levels, level-count readout, cross-session no-repeat test; 66/66 tests green
 • 2026-12-06 Gemini: Separated VPS library packs & private Family Cloud Drive pipelines + Caddy 2 `/packs/` endpoint + handoff doc; 55/55 tests green
 • 2026-12-06 Gemini: Shipped Phase 3 (Milestones 1–4), flutter analyze clean, 43/43 tests green, pushed to origin/main
-• 2026-12-06 Gemini: Phase 3 Milestone 3 committed & pushed (2-Tier RevenueCat Paywall, 7-day offline grace, Restore Purchases; 38/38 tests)
