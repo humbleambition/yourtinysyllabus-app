@@ -169,6 +169,93 @@ List<PackCheckProblem> checkAgeSets(
   return problems;
 }
 
+/// What is wrong with one card's own ages and series fields, or null.
+///
+/// Used where a card enters the app (pack manifests, card ZIPs). An `age_set`
+/// that is sent must be good; leaving it out is fine, the older age fields
+/// apply. [requireSeriesTotal] is for a ZIP that no pack manifest vouches for.
+String? packCardFault(
+  Map<String, dynamic> card, {
+  bool requireSeriesTotal = false,
+}) {
+  // The same names `LearningCard.parseAges` reads.
+  final rawSet =
+      card['age_set'] ?? card['ageSet'] ?? card['age_tuple'] ?? card['ages'];
+  if (rawSet != null) {
+    final ages = LearningCard.parseAgeSet(rawSet);
+    if (ages == null || !LearningCard.isContiguous(ages)) {
+      return 'age_set is not whole years with no gap';
+    }
+    if (ages.first < 2 || ages.last > 8) return 'age_set goes outside 2 to 8';
+  }
+
+  for (final key in ['series_index', 'series_total']) {
+    if (card[key] != null && card[key] is! int) {
+      return '$key is not a whole number';
+    }
+  }
+  final raw = card['series'];
+  if (raw is Map &&
+      ['order', 'index', 'total'].any((k) => raw[k] != null && raw[k] is! int)) {
+    return 'series fields are not whole numbers';
+  }
+  final series = _series(card);
+  if (series.id == null) return null;
+  final index = series.index;
+  final total = series.total;
+  if (index == null || index < 1) return 'series episode has no valid index';
+  if (total == null) {
+    return requireSeriesTotal ? 'series episode has no series_total' : null;
+  }
+  return index > total ? 'series_index $index is outside 1..$total' : null;
+}
+
+/// Approved cards of one manifest that must not be installed: id to reason.
+/// A series is one unit, so one bad episode, or episodes that disagree on
+/// `series_total`, refuses every episode. A total nobody sent is not a
+/// disagreement (`LibraryPackManifest.fillMissingSeriesTotals` fills it in).
+Map<String, String> refusedPackCards(List<Map<String, dynamic>> cards) {
+  final refused = <String, String>{};
+  final badSeries = <String, String>{};
+  final totals = <String, int>{};
+  final approved = cards.where(_approved).toList();
+
+  for (final card in approved) {
+    final fault = packCardFault(card);
+    if (fault != null) refused[card['id'].toString()] = fault;
+    final id = _seriesId(card);
+    if (id == null) continue;
+    if (fault != null) {
+      badSeries[id] ??= 'series "$id" has a bad episode';
+      continue;
+    }
+    final total = _series(card).total;
+    if (total != null && (totals[id] ??= total) != total) {
+      badSeries[id] ??= 'series "$id" episodes disagree on series_total';
+    }
+  }
+  // An episode that left its total out must still fit the one the others gave.
+  for (final card in approved) {
+    final id = _seriesId(card);
+    if (id == null || badSeries.containsKey(id) || totals[id] == null) continue;
+    if (_series(card).index! > totals[id]!) {
+      badSeries[id] = 'series "$id" has an episode past its series_total';
+    }
+  }
+  for (final card in approved) {
+    final reason = badSeries[_seriesId(card)];
+    if (reason != null) refused[card['id'].toString()] ??= reason;
+  }
+  return refused;
+}
+
+String? _seriesId(Map<String, dynamic> card) {
+  final raw = card['series'];
+  final id =
+      (card['series_id'] ?? (raw is Map ? raw['id'] : null))?.toString().trim();
+  return (id == null || id.isEmpty) ? null : id;
+}
+
 bool _approved(Map<String, dynamic> card) => card['state'] == 'library';
 
 String? _rungId(Map<String, dynamic> card) {

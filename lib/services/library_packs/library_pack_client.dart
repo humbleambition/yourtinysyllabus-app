@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'library_pack_source.dart';
+
 /// Response from a cookie-free, anonymous `GET` request to `/packs/`.
 class PackHttpResponse {
   const PackHttpResponse({
@@ -37,15 +39,19 @@ class HttpLibraryPackClient implements LibraryPackHttpClient {
   final bool _ownsClient;
   final Duration timeout;
 
-  static void validatePackUri(Uri uri) {
-    final isHttps = uri.scheme == 'https';
-    final isLoopbackHttp = uri.scheme == 'http' &&
-        (uri.host == '127.0.0.1' || uri.host == 'localhost');
-    if (!isHttps && !isLoopbackHttp) {
-      throw FormatException(
-        'Library pack downloads must use HTTPS (got ${uri.scheme})',
-      );
-    }
+  static void validatePackUri(Uri uri) =>
+      LibraryPackSourceConfig.validateScheme(uri);
+
+  /// Redirects are not followed: they could lead to a host, or to plain HTTP,
+  /// that the source check never saw. A 3xx answer counts as a failed download.
+  Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) {
+    validatePackUri(uri);
+    final request = http.Request('GET', uri)..followRedirects = false;
+    if (headers != null) request.headers.addAll(headers);
+    return _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(timeout);
   }
 
   Map<String, String> _anonymousHeaders({String? ifNoneMatch}) => {
@@ -56,10 +62,8 @@ class HttpLibraryPackClient implements LibraryPackHttpClient {
 
   @override
   Future<PackHttpResponse> getJson(Uri uri, {String? ifNoneMatch}) async {
-    validatePackUri(uri);
-    final res = await _client
-        .get(uri, headers: _anonymousHeaders(ifNoneMatch: ifNoneMatch))
-        .timeout(timeout);
+    final res =
+        await _get(uri, headers: _anonymousHeaders(ifNoneMatch: ifNoneMatch));
 
     if (res.statusCode == HttpStatus.notModified) {
       return PackHttpResponse(
@@ -79,15 +83,14 @@ class HttpLibraryPackClient implements LibraryPackHttpClient {
 
     return PackHttpResponse(
       statusCode: res.statusCode,
-      body: res.body,
+      body: utf8.decode(res.bodyBytes),
       etag: res.headers['etag'],
     );
   }
 
   @override
   Future<Uint8List> getBytes(Uri uri) async {
-    validatePackUri(uri);
-    final res = await _client.get(uri).timeout(timeout);
+    final res = await _get(uri);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw HttpException(
         'Pack bundle GET failed (${res.statusCode}) for $uri',

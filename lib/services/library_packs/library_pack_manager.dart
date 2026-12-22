@@ -11,6 +11,7 @@ import '../../storage/offline_storage_manager.dart';
 import '../family_cloud/family_cloud_provider.dart';
 import 'library_pack_client.dart';
 import 'library_pack_models.dart';
+import 'library_pack_source.dart';
 
 /// Manages Pipeline 1: Public Approved Library Packs served read-only from our
 /// VPS via plain HTTPS `GET` (zero cookies, zero tracking) into Bucket 1.
@@ -24,24 +25,35 @@ import 'library_pack_models.dart';
 ///     buffer and prefetches the next unplayed card when a card completes/plays.
 ///   * Off Wi-Fi (offline or cellular with mobile data disabled by default):
 ///     makes **ZERO** network requests and plays cleanly from Bucket 1 cache.
+/// - **Configurable source** ([source]): bundled/local only, or a remote
+///   manifest with an optional CDN for the ZIPs. A refused address, a missing
+///   or an invalid manifest installs nothing and leaves the bank as it was.
 class LibraryPackManager {
   LibraryPackManager({
     required this.storage,
     required this.httpClient,
     required this.stateDir,
     this.connectivityChecker = const DefaultNetworkConnectivityChecker(),
-    this.baseUrl = 'https://yourtinysyllabus.app/packs',
-  });
+    LibraryPackSourceConfig? source,
+    String baseUrl = LibraryPackSourceConfig.defaultManifestUrl,
+  }) : source = source ?? LibraryPackSourceConfig(manifestUrl: baseUrl);
 
   final OfflineStorageManager storage;
   final LibraryPackHttpClient httpClient;
   final Directory stateDir;
   final NetworkConnectivityChecker connectivityChecker;
-  String baseUrl;
+
+  /// Can be changed at any time; a sync pass that is running stops at its next
+  /// step when it was started for another source.
+  LibraryPackSourceConfig source;
 
   final Map<String, LearningCard> _cachedCatalog = {};
   final Map<String, String> _etags = {};
   final Map<String, String> _cachedManifestBodies = {};
+
+  /// Index address the ETags and manifests above were read from. They mean
+  /// nothing at another source, so they are dropped once a new one answers.
+  String _syncStateSource = '';
   bool _initialized = false;
 
   File get _catalogFile => File(p.join(stateDir.path, 'library_catalog.json'));
@@ -54,14 +66,6 @@ class LibraryPackManager {
             c.status == CardReviewStatus.reviewed,
       )
       .toList();
-
-  Uri get _normalizedBaseUri {
-    final trimmed = baseUrl.trim().isEmpty
-        ? 'https://yourtinysyllabus.app/packs'
-        : baseUrl.trim();
-    final withSlash = trimmed.endsWith('/') ? trimmed : '$trimmed/';
-    return Uri.parse(withSlash);
-  }
 
   /// Ladder rungs carried by an approved, compatible card in the last pack
   /// manifests read (fresh or cached), limited to cards this child's parent
@@ -190,6 +194,17 @@ class LibraryPackManager {
       );
     }
 
+    final active = source.resolve();
+    if (!active.isRemote) {
+      return PackSyncReport(
+        skippedLocalOnly: true,
+        failedIds: {if (active.problem != null) 'source': active.problem!},
+        cachedUnplayedMinutes: (currentSeconds / 60).ceil(),
+        targetMinutes: targetDuration.minutes,
+      );
+    }
+    bool sourceChanged() => source.resolve() != active;
+
     if (!allowCellular) {
       final onWifi = await connectivityChecker.isOnWifi();
       if (!onWifi) {
@@ -203,28 +218,27 @@ class LibraryPackManager {
 
     final downloadedIds = <String>[];
     final rejectedUnapprovedIds = <String>[];
+    final refusedCards = <String, String>{};
     final failedIds = <String, String>{};
 
-    final indexUri = _normalizedBaseUri.resolve('index.json');
+    final sourceKey = active.indexUri.toString();
     final LibraryPackIndex packIndex;
     try {
-      final indexRes = await httpClient.getJson(
-        indexUri,
-        ifNoneMatch: _etags['index.json'],
+      final sameSource = _syncStateSource == sourceKey;
+      final (index, body, etag) = await _fetchChecked(
+        active.indexUri!,
+        cachedBody: sameSource ? _cachedManifestBodies['index.json'] : null,
+        cachedEtag: sameSource ? _etags['index.json'] : null,
+        parse: LibraryPackIndex.fromJson,
       );
-      if (indexRes.notModified && _cachedManifestBodies.containsKey('index.json')) {
-        packIndex = LibraryPackIndex.fromJson(
-          jsonDecode(_cachedManifestBodies['index.json']!) as Map<String, dynamic>,
-        );
-      } else {
-        if (indexRes.etag != null) {
-          _etags['index.json'] = indexRes.etag!;
-        }
-        _cachedManifestBodies['index.json'] = indexRes.body;
-        packIndex = LibraryPackIndex.fromJson(
-          jsonDecode(indexRes.body) as Map<String, dynamic>,
-        );
+      if (sourceChanged()) return _stoppedReport(profile, targetDuration, now);
+      if (_syncStateSource != sourceKey) {
+        _etags.clear();
+        _cachedManifestBodies.clear();
+        _syncStateSource = sourceKey;
       }
+      _remember('index.json', body, etag);
+      packIndex = index;
     } catch (err) {
       return PackSyncReport(
         skippedDueToOffline: err is SocketException,
@@ -257,24 +271,22 @@ class LibraryPackManager {
       if (childAge < summary.minAge || childAge > summary.maxAge) continue;
       if (!profile.enabledTopics.contains(summary.topic)) continue;
 
-      final manifestUri = _normalizedBaseUri.resolve(summary.manifestPath);
       final manifestKey = summary.manifestPath;
       try {
-        final res = await httpClient.getJson(
-          manifestUri,
-          ifNoneMatch: _etags[manifestKey],
+        final (manifest, body, etag) = await _fetchChecked(
+          active.manifestUri(manifestKey),
+          cachedBody: _cachedManifestBodies[manifestKey],
+          cachedEtag: _etags[manifestKey],
+          parse: LibraryPackManifest.fromJson,
         );
-        final String rawBody;
-        if (res.notModified && _cachedManifestBodies.containsKey(manifestKey)) {
-          rawBody = _cachedManifestBodies[manifestKey]!;
-        } else {
-          rawBody = res.body;
-          if (res.etag != null) _etags[manifestKey] = res.etag!;
-          _cachedManifestBodies[manifestKey] = rawBody;
+        if (sourceChanged()) return _stoppedReport(profile, targetDuration, now);
+        if (manifest.packId != summary.packId) {
+          throw FormatException(
+            'Manifest is for pack "${manifest.packId}", not "${summary.packId}"',
+          );
         }
-        final manifest = LibraryPackManifest.fromJson(
-          jsonDecode(rawBody) as Map<String, dynamic>,
-        );
+        _remember(manifestKey, body, etag);
+        refusedCards.addAll(manifest.refused);
         for (final card in manifest.cards) {
           if (!card.isApprovedLibraryCard) {
             rejectedUnapprovedIds.add(card.id);
@@ -307,6 +319,7 @@ class LibraryPackManager {
           downloadedIds.length >= maxDownloadsThisPass) {
         break;
       }
+      if (sourceChanged()) break;
       if (bufferedSeconds >= targetSeconds ||
           storage.libraryRecords.length >= targetDuration.targetCards) {
         break;
@@ -321,8 +334,9 @@ class LibraryPackManager {
       }
 
       try {
-        final bundleUri = _normalizedBaseUri.resolve(descriptor.bundlePath);
-        final zipBytes = await httpClient.getBytes(bundleUri);
+        final zipBytes =
+            await _fetchBundle(active.bundleUris(descriptor.bundlePath));
+        if (sourceChanged()) break;
         final evicted = await storage.installLibraryBundleZip(
           cardId: descriptor.id,
           zipBytes: zipBytes,
@@ -351,11 +365,65 @@ class LibraryPackManager {
       fetchedIndex: true,
       downloadedCardIds: downloadedIds,
       rejectedUnapprovedIds: rejectedUnapprovedIds,
+      refusedCards: refusedCards,
       failedIds: failedIds,
       cachedUnplayedMinutes: (updatedSeconds / 60).ceil(),
       targetMinutes: targetDuration.minutes,
     );
   }
+
+  /// Reads one JSON pack file and checks it with [parse] before the caller may
+  /// remember it, so a broken answer never replaces the last good copy (and its
+  /// ETag never hides the repaired file). Throws when missing or invalid.
+  Future<(T, String, String?)> _fetchChecked<T>(
+    Uri uri, {
+    required String? cachedBody,
+    required String? cachedEtag,
+    required T Function(Map<String, dynamic>) parse,
+  }) async {
+    final res = await httpClient.getJson(
+      uri,
+      ifNoneMatch: cachedBody == null ? null : cachedEtag,
+    );
+    final body = res.notModified ? cachedBody : res.body;
+    final decoded = body == null ? null : jsonDecode(body);
+    if (body == null || decoded is! Map<String, dynamic>) {
+      throw const FormatException('Pack file is not a JSON object');
+    }
+    return (parse(decoded), body, res.etag);
+  }
+
+  void _remember(String key, String body, String? etag) {
+    _cachedManifestBodies[key] = body;
+    if (etag == null) {
+      _etags.remove(key);
+    } else {
+      _etags[key] = etag;
+    }
+  }
+
+  /// Tries each address in turn (CDN first, then beside the manifest).
+  Future<List<int>> _fetchBundle(List<Uri> uris) async {
+    for (final uri in uris.take(uris.length - 1)) {
+      try {
+        return await httpClient.getBytes(uri);
+      } catch (_) {
+        // The next address has the same file.
+      }
+    }
+    return httpClient.getBytes(uris.last);
+  }
+
+  PackSyncReport _stoppedReport(
+    KidProfile profile,
+    OfflineBankDuration target,
+    DateTime? now,
+  ) =>
+      PackSyncReport(
+        failedIds: const {'source': 'Pack source changed during the sync'},
+        cachedUnplayedMinutes: unplayedCachedMinutes(profile, now: now),
+        targetMinutes: target.minutes,
+      );
 
   List<PackCardDescriptor> _orderDownloadCandidates(
     List<PackCardDescriptor> cards,
@@ -459,6 +527,7 @@ class LibraryPackManager {
     try {
       final decoded = jsonDecode(await _syncStateFile.readAsString());
       if (decoded is Map<String, dynamic>) {
+        _syncStateSource = (decoded['source'] ?? '').toString();
         final rawEtags = (decoded['etags'] as Map?) ?? const {};
         for (final e in rawEtags.entries) {
           _etags[e.key.toString()] = e.value.toString();
@@ -474,6 +543,7 @@ class LibraryPackManager {
   Future<void> _saveSyncState() async {
     final encoded = jsonEncode({
       'schemaVersion': 1,
+      'source': _syncStateSource,
       'etags': _etags,
       'manifests': _cachedManifestBodies,
     });

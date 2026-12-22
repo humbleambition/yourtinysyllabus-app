@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/app_settings.dart';
+import '../services/library_packs/pack_checks.dart';
 
 class IncompatibleAppVersionException implements Exception {
   IncompatibleAppVersionException(this.requiredVersion, this.currentVersion);
@@ -188,7 +189,9 @@ class OfflineStorageManager {
   /// state or any other state is refused. [packState] is the card's `state`
   /// from its pack manifest, already checked by `LibraryPackManager`; when it
   /// is `"library"` the ZIP may omit its own state, but a ZIP that names a
-  /// different state is still refused.
+  /// different state is still refused. Only the ZIP's own top-level
+  /// `manifest.json` can approve it. A manifest that cannot be read, or whose
+  /// `age_set` or series fields are wrong, refuses the ZIP.
   Future<List<String>> installLibraryBundleZip({
     required String cardId,
     required List<int> zipBytes,
@@ -236,24 +239,29 @@ class OfflineStorageManager {
         final base = p.basename(destPath).toLowerCase();
         if (base == 'index.html') hasIndexHtml = true;
         if (base == 'manifest.json') {
-          try {
-            final decoded = jsonDecode(utf8.decode(data));
-            if (decoded is Map) {
-              if (decoded['state'] != null) {
-                zipState = decoded['state'].toString();
-                if (zipState != 'library') {
-                  throw FormatException(
-                    'Unapproved library card state: $zipState',
-                  );
-                }
-              }
-              if (decoded['min_app_version'] != null) {
-                manifestMinVersion = decoded['min_app_version'].toString();
+          final decoded = jsonDecode(utf8.decode(data));
+          final isRoot = p.equals(p.dirname(destPath), stagingNorm);
+          if (decoded is Map<String, dynamic>) {
+            final state = decoded['state'];
+            if (state != null && state != 'library') {
+              throw FormatException('Unapproved library card state: $state');
+            }
+            if (isRoot) {
+              zipState = state as String?;
+              final fault = packCardFault(
+                decoded,
+                requireSeriesTotal: packState == null,
+              );
+              if (fault != null) {
+                throw FormatException('Card bundle refused: $fault');
               }
             }
-          } on FormatException {
-            rethrow;
-          } catch (_) {}
+            if (decoded['min_app_version'] != null) {
+              manifestMinVersion = decoded['min_app_version'].toString();
+            }
+          } else if (isRoot) {
+            throw const FormatException('Card manifest.json is not an object');
+          }
         }
       }
 

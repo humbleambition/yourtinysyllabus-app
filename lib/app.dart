@@ -30,6 +30,7 @@ import 'services/family_cloud/family_cloud_models.dart';
 import 'services/family_cloud/family_cloud_provider.dart';
 import 'services/family_cloud/family_cloud_sync_service.dart';
 import 'services/family_cloud/webdav_family_cloud_provider.dart';
+import 'services/library_packs/device_wifi_checker.dart';
 import 'services/library_packs/library_pack_client.dart';
 import 'services/library_packs/library_pack_manager.dart';
 import 'services/suggestion_service.dart';
@@ -206,8 +207,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       httpClient: widget.libraryPackHttpClient ?? HttpLibraryPackClient(),
       stateDir: Directory(p.join(_storageManager!.rootDir.path, 'library_packs')),
       connectivityChecker:
-          widget.connectivityChecker ?? const DefaultNetworkConnectivityChecker(),
-      baseUrl: loaded.libraryPacksBaseUrl,
+          widget.connectivityChecker ?? DeviceWifiChecker(),
+      source: loaded.libraryPackSource,
     );
     await _libraryPackManager!.initialize();
     _entitlementService = EntitlementService(
@@ -374,7 +375,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     final manager = _libraryPackManager;
     final profile = _settings.activeProfile;
     if (manager == null || profile == null) return;
-    manager.baseUrl = _settings.libraryPacksBaseUrl;
+    manager.source = _settings.libraryPackSource;
     final report = await manager.syncAndRefillBuffer(
       profile: profile,
       targetDuration: _settings.offlineBankDuration,
@@ -758,7 +759,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         (updated.offlineBankDuration != _settings.offlineBankDuration ||
             updated.allowCellularLibraryDownloads !=
                 _settings.allowCellularLibraryDownloads ||
+            updated.libraryPackMode != _settings.libraryPackMode ||
             updated.libraryPacksBaseUrl != _settings.libraryPacksBaseUrl ||
+            updated.libraryPacksCdnBaseUrl !=
+                _settings.libraryPacksCdnBaseUrl ||
             updated.activeProfileId != _settings.activeProfileId ||
             prevProfile == null ||
             prevProfile.enabledTopics.length !=
@@ -766,6 +770,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             !prevProfile.enabledTopics.containsAll(nextProfile.enabledTopics) ||
             prevProfile.languageWeights.toString() !=
                 nextProfile.languageWeights.toString());
+    // At once, so a download pass that is still running stops too.
+    _libraryPackManager?.source = updated.libraryPackSource;
     setState(() {
       _settings = updated;
       if (!updated.parentDeviceMode) {

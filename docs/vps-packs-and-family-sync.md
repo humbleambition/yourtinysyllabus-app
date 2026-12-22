@@ -260,6 +260,21 @@ Security & privacy guarantees enforced by Caddy 2:
 
 ---
 
+### 1.7 Choosing the Pack Source
+
+| Setting (`AppSettings`) | Build default | Meaning |
+| --- | --- | --- |
+| `libraryPackMode` | `remote` | `bundled` = no downloads; built-in samples plus the offline bank. Parents switch it with **Download New Library Cards** in Parent Zone -> Controls. |
+| `libraryPacksBaseUrl` | `--dart-define=YTS_PACKS_URL=...`, else `https://yourtinysyllabus.app/packs` | The pack folder, or the full address of the top-level manifest (`.../index.json`). |
+| `libraryPacksCdnBaseUrl` | `--dart-define=YTS_PACKS_CDN_URL=...`, else empty | Optional CDN / object-storage folder that mirrors the pack folder. Used for card ZIPs only; if a ZIP fails there, the app takes it from beside the manifest. |
+
+- The two addresses have no field in the app: whoever controls the manifest decides what counts as `library`, so they are set by the build.
+- Addresses must be public HTTPS, with no user name, query (so no signed URLs), fragment, `%` or `..`. Never put a key in them. Redirects are not followed.
+- `base_url` inside `index.json` is information only; the app never follows it.
+- Rules and tests: A-SOURCE-1 to 4 in [guards.md](guards.md).
+
+---
+
 ## Pipeline 2: Private Family Cloud Drive Linking & Invited Member Mode
 
 ### 2.1 Zero-Server-Middleman Guarantee

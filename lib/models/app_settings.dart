@@ -1,4 +1,5 @@
 import '../services/family_cloud/family_cloud_models.dart';
+import '../services/library_packs/library_pack_source.dart';
 import 'kid_profile.dart';
 
 enum StartOnMode {
@@ -45,7 +46,9 @@ class AppSettings {
     this.contributorKidRoster = const [],
     this.suggestionWebhookUrl = '',
     this.allowCellularLibraryDownloads = false,
-    this.libraryPacksBaseUrl = 'https://yourtinysyllabus.app/packs',
+    this.libraryPackMode = LibraryPackMode.remote,
+    this.libraryPacksBaseUrl = LibraryPackSourceConfig.defaultManifestUrl,
+    this.libraryPacksCdnBaseUrl = LibraryPackSourceConfig.defaultCdnBaseUrl,
   });
 
   final List<KidProfile> profiles;
@@ -63,7 +66,17 @@ class AppSettings {
   final List<FamilyKidRosterEntry> contributorKidRoster;
   final String suggestionWebhookUrl;
   final bool allowCellularLibraryDownloads;
+  final LibraryPackMode libraryPackMode;
+
+  /// Pack folder, or the full manifest address; see [LibraryPackSourceConfig].
   final String libraryPacksBaseUrl;
+  final String libraryPacksCdnBaseUrl;
+
+  LibraryPackSourceConfig get libraryPackSource => LibraryPackSourceConfig(
+        mode: libraryPackMode,
+        manifestUrl: libraryPacksBaseUrl,
+        cdnBaseUrl: libraryPacksCdnBaseUrl,
+      );
 
   int get parentStudioCapBytes => parentStudioCapMb * 1024 * 1024;
 
@@ -115,7 +128,9 @@ class AppSettings {
     List<FamilyKidRosterEntry>? contributorKidRoster,
     String? suggestionWebhookUrl,
     bool? allowCellularLibraryDownloads,
+    LibraryPackMode? libraryPackMode,
     String? libraryPacksBaseUrl,
+    String? libraryPacksCdnBaseUrl,
   }) {
     return AppSettings(
       profiles: profiles ?? this.profiles,
@@ -135,7 +150,10 @@ class AppSettings {
       suggestionWebhookUrl: suggestionWebhookUrl ?? this.suggestionWebhookUrl,
       allowCellularLibraryDownloads:
           allowCellularLibraryDownloads ?? this.allowCellularLibraryDownloads,
+      libraryPackMode: libraryPackMode ?? this.libraryPackMode,
       libraryPacksBaseUrl: libraryPacksBaseUrl ?? this.libraryPacksBaseUrl,
+      libraryPacksCdnBaseUrl:
+          libraryPacksCdnBaseUrl ?? this.libraryPacksCdnBaseUrl,
     );
   }
 
@@ -157,7 +175,12 @@ class AppSettings {
             contributorKidRoster.map((k) => k.toJson()).toList(),
         'suggestionWebhookUrl': suggestionWebhookUrl,
         'allowCellularLibraryDownloads': allowCellularLibraryDownloads,
-        'libraryPacksBaseUrl': libraryPacksBaseUrl,
+        'libraryPackMode': libraryPackMode.name,
+        // Saved only when changed, so a new build's default address applies.
+        if (libraryPacksBaseUrl != LibraryPackSourceConfig.defaultManifestUrl)
+          'libraryPacksBaseUrl': libraryPacksBaseUrl,
+        if (libraryPacksCdnBaseUrl != LibraryPackSourceConfig.defaultCdnBaseUrl)
+          'libraryPacksCdnBaseUrl': libraryPacksCdnBaseUrl,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -217,8 +240,12 @@ class AppSettings {
       suggestionWebhookUrl: (json['suggestionWebhookUrl'] ?? '').toString(),
       allowCellularLibraryDownloads:
           (json['allowCellularLibraryDownloads'] as bool?) ?? false,
+      libraryPackMode: LibraryPackMode.parse(json['libraryPackMode']),
       libraryPacksBaseUrl: (json['libraryPacksBaseUrl'] ??
-              'https://yourtinysyllabus.app/packs')
+              LibraryPackSourceConfig.defaultManifestUrl)
+          .toString(),
+      libraryPacksCdnBaseUrl: (json['libraryPacksCdnBaseUrl'] ??
+              LibraryPackSourceConfig.defaultCdnBaseUrl)
           .toString(),
     );
   }

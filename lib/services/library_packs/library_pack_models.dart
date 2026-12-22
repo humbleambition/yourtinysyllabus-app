@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import 'pack_checks.dart';
 
 /// Top-level `/packs/index.json` served read-only from our VPS.
 class LibraryPackIndex {
@@ -14,20 +15,36 @@ class LibraryPackIndex {
   final String baseUrl;
   final List<LibraryPackSummary> packs;
 
+  /// Refuses (throws) an index that is not a version 1 pack list, so an error
+  /// page or a wrong file is never read as "no packs".
   factory LibraryPackIndex.fromJson(Map<String, dynamic> json) {
-    final rawPacks = (json['packs'] as List?) ?? const [];
+    final rawPacks = _requiredObjects(json, 'packs');
     return LibraryPackIndex(
       schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 1,
       generatedAt: DateTime.tryParse((json['generated_at'] ?? '').toString()) ??
           DateTime.now().toUtc(),
       baseUrl: (json['base_url'] ?? 'https://yourtinysyllabus.app/packs')
           .toString(),
-      packs: rawPacks
-          .whereType<Map<String, dynamic>>()
-          .map(LibraryPackSummary.fromJson)
-          .toList(),
+      packs: rawPacks.map(LibraryPackSummary.fromJson).toList(),
     );
   }
+}
+
+/// The list of objects under [key] in a version 1 pack file; throws when the
+/// file is another version or the list is missing or malformed.
+List<Map<String, dynamic>> _requiredObjects(
+  Map<String, dynamic> json,
+  String key,
+) {
+  final version = json['schema_version'];
+  if (version != null && version != 1) {
+    throw FormatException('Unsupported pack schema_version: $version');
+  }
+  final raw = json[key];
+  if (raw is! List || raw.any((e) => e is! Map<String, dynamic>)) {
+    throw FormatException('Pack file has no valid "$key" list');
+  }
+  return raw.cast<Map<String, dynamic>>();
 }
 
 /// Entry inside `/packs/index.json` describing one versioned pack manifest.
@@ -69,7 +86,10 @@ class LibraryPackSummary {
     if (trimmed.isEmpty ||
         trimmed.startsWith('/') ||
         trimmed.contains('..') ||
-        trimmed.contains('\\')) {
+        // No scheme, query, escape or `//`: a pack may only name files inside
+        // its own source, never another host.
+        trimmed.contains('//') ||
+        trimmed.contains(RegExp(r'[\\:?#%\s]'))) {
       throw FormatException('Invalid pack relative path: $path');
     }
   }
@@ -109,6 +129,7 @@ class LibraryPackManifest {
     this.minAppVersion = '1.0.0',
     required this.generatedAt,
     this.cards = const [],
+    this.refused = const {},
   });
 
   final int schemaVersion;
@@ -118,9 +139,17 @@ class LibraryPackManifest {
   final DateTime generatedAt;
   final List<PackCardDescriptor> cards;
 
+  /// Approved cards left out of [cards] because their ages or series fields are
+  /// wrong: card id to reason (see [refusedPackCards]).
+  final Map<String, String> refused;
+
   factory LibraryPackManifest.fromJson(Map<String, dynamic> json) {
     final packId = (json['pack_id'] ?? '').toString();
-    final rawCards = (json['cards'] as List?) ?? const [];
+    if (packId.isEmpty) {
+      throw const FormatException('Pack manifest has no pack_id');
+    }
+    final rawCards = _requiredObjects(json, 'cards');
+    final refused = refusedPackCards(rawCards);
     return LibraryPackManifest(
       schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 1,
       packId: packId,
@@ -128,8 +157,9 @@ class LibraryPackManifest {
       minAppVersion: (json['min_app_version'] ?? '1.0.0').toString(),
       generatedAt: DateTime.tryParse((json['generated_at'] ?? '').toString()) ??
           DateTime.now().toUtc(),
+      refused: refused,
       cards: fillMissingSeriesTotals(rawCards
-          .whereType<Map<String, dynamic>>()
+          .where((c) => !refused.containsKey(c['id'].toString()))
           .map((c) => PackCardDescriptor.fromJson(c, defaultPackId: packId))
           .toList()),
     );
@@ -376,7 +406,9 @@ class PackSyncReport {
     this.fetchedIndex = false,
     this.downloadedCardIds = const [],
     this.skippedDueToOffline = false,
+    this.skippedLocalOnly = false,
     this.rejectedUnapprovedIds = const [],
+    this.refusedCards = const {},
     this.failedIds = const {},
     this.cachedUnplayedMinutes = 0,
     this.targetMinutes = 30,
@@ -385,7 +417,14 @@ class PackSyncReport {
   final bool fetchedIndex;
   final List<String> downloadedCardIds;
   final bool skippedDueToOffline;
+
+  /// The source is set to bundled/local, or its address was refused (then
+  /// [failedIds] says why under `source`). No network call was made.
+  final bool skippedLocalOnly;
   final List<String> rejectedUnapprovedIds;
+
+  /// Approved cards refused for bad ages or series fields: id to reason.
+  final Map<String, String> refusedCards;
   final Map<String, String> failedIds;
   final int cachedUnplayedMinutes;
   final int targetMinutes;

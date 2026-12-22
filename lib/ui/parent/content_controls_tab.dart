@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
+import '../../services/library_packs/library_pack_source.dart';
 
 /// Parent Zone Tab 3: Language sliders, Zhuyin toggle, topic switches,
 /// Start-on setting, Goodnight timer, Bucket 1 play-time selector, and
@@ -273,6 +274,24 @@ class ContentControlsTab extends StatelessWidget {
                   }).toList(),
                 ),
                 const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const ValueKey('library-pack-source-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Download New Library Cards',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Off: nothing is downloaded; your child keeps playing the built-in cards and the ones already saved on this device.',
+                  ),
+                  value: settings.libraryPackMode == LibraryPackMode.remote,
+                  onChanged: (v) => onSettingsChanged(
+                    settings.copyWith(
+                      libraryPackMode:
+                          v ? LibraryPackMode.remote : LibraryPackMode.bundled,
+                    ),
+                  ),
+                ),
                 SwitchListTile(
                   key: const ValueKey('allow-cellular-library-switch'),
                   contentPadding: EdgeInsets.zero,
