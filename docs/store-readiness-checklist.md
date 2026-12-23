@@ -77,5 +77,7 @@ The app talks to the App Store and Google Play directly through Flutter's own `i
 7. The purchase tests in section 4, step 5.
 
 **Decisions (Jen)**
-8. Parent Device Mode opens Studio and Family Cloud with no Parent Gate (only money actions ask). Keep it, or gate the whole Parent Zone there too?
-9. A saved card that loses `library` keeps playing (A-REVOKE-1), so a card pulled for a serious reason cannot be recalled from phones. Is a separate "recall" list wanted?
+8. Decided 2026-12-23: Parent Device Mode is replaced by a start zone per device (Kids Zone or Parent Zone) with one Kids Zone switch; on a Parent Zone device the gate still guards money, Family Cloud, backups, sharing out and the start zone (A-GATE-1). Built; not yet tried on a device.
+9. Decided 2026-12-23: yes, a separate recall list for serious safety, legal or COPPA pulls; recalled cards are hidden and set aside with a parent note, not deleted (A-RECALL-1). Built; the pack exporter in the content repo still has to write the list.
+10. Open: a recall waits for the phone's next sync, so it follows the Wi-Fi rule. Should the small recall check be allowed on mobile data even when library downloads are not?
+11. Open: on a Parent Zone device, sharing a card out of the app and the backup dialog now ask the Parent Gate (read as "external links" and "account changes"). Say if either should open freely.

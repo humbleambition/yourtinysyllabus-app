@@ -338,7 +338,8 @@ void main() {
       }
 
       // The app grants clearance in one place only, after the gate passed,
-      // and takes it back when the Parent Zone closes or the app is hidden.
+      // and takes it back when the Parent Zone closes, when the app is hidden
+      // and when the Kids Zone is opened from a Parent Zone home screen.
       final app = File('lib/app.dart').readAsStringSync();
       expect('_parentGateSession.grant()'.allMatches(app).length, 1);
       final zone =
@@ -347,7 +348,7 @@ void main() {
           greaterThan(zone.indexOf('if (!passed || !mounted) return;')));
       expect(zone.indexOf('_parentGateSession.grant()'),
           lessThan(zone.indexOf('ParentZoneScreen(')));
-      expect('_parentGateSession.revoke()'.allMatches(app).length, 2);
+      expect('_parentGateSession.revoke()'.allMatches(app).length, 3);
       expect('parentGateGuard: _parentGateGuard'.allMatches(app).length, 2);
       expect('ParentZoneScreen('.allMatches(app).length, 2);
 

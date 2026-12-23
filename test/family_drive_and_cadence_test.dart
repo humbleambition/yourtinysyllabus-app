@@ -303,7 +303,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: OnboardingFlow(
-            onComplete: (_) {},
+            onComplete: (_, _) {},
             onJoinContributor: () => joinedTapped = true,
           ),
         ),

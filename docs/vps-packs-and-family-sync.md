@@ -128,6 +128,14 @@ Security & privacy guarantees enforced by Caddy 2:
       "sha256": "e3b0c44298fc1c149afbf4c8996fb924...",
       "updated_at": "2026-12-06T23:30:00Z"
     }
+  ],
+  "recalls": [
+    {
+      "card_id": "wildfire_ep2",
+      "reason": "safety",
+      "note": "One step in this card was wrong. A corrected card is on its way.",
+      "recalled_at": "2026-12-23"
+    }
   ]
 }
 ```
@@ -145,6 +153,12 @@ Security & privacy guarantees enforced by Caddy 2:
 | `packs[].min_age` / `max_age` | integer | Yes | Target child age range (years). |
 | `packs[].min_app_version` | string | Yes | SemVer floor (`1.0.0`). |
 | `packs[].manifest_path` | string | Yes | Relative path (`<pack_id>/manifest.json`, no `..` or leading `/`). |
+| `recalls` | array | No | The recall list; see 1.6b. Leave it out when nothing is recalled. |
+| `recalls[].card_id` | string | Yes | The card's id (`^[A-Za-z0-9_-]+$`). |
+| `recalls[].reason` | string | Yes | `safety`, `legal` or `coppa`. Nothing else. |
+| `recalls[].note` | string | Yes | One or two plain sentences for the parent, at most 240 characters, no links. |
+| `recalls[].recalled_at` | date | Yes | The day of the recall. |
+| `recalls[].lifted` | boolean | No | `true` takes the recall back; the saved copy plays again. |
 
 ---
 
@@ -258,6 +272,17 @@ Security & privacy guarantees enforced by Caddy 2:
   - `AppSettings.allowCellularLibraryDownloads` defaults to `false`.
   - When not on Wi-Fi (and cellular downloads are off), `LibraryPackManager` makes **zero network calls** and `CardFeedView` smoothly cycles through locally cached Bucket 1 cards (plus Bucket 2 and bundled fallback cards).
 - **A card sent back after release** (state no longer `library`, or gone from the pack) is not downloaded again, but phones that already saved it keep playing it: A-REVOKE-1 in [guards.md](guards.md).
+
+### 1.6b Recall List (serious pulls only)
+
+Retiring a card is done by taking away its `library` state (above); saved copies keep playing. The recall list is the separate, rare case: a card that must stop playing on phones for a serious **safety, legal or COPPA** reason.
+
+- Add the card to `recalls` in `index.json` **and** take away its `library` state in the same export. `dart run tool/level_counts.dart <packs root>` refuses a list with an unknown reason, a missing or long note, a link in the note, a missing date, or a recalled card still listed as `library`.
+- On each phone, at its next sync: the card leaves the feed, is never downloaded again, and its saved copy is moved to a quarantine folder (not deleted). The parent sees a short note in the Parent Zone and can remove the saved copy there. The child sees nothing.
+- Keep the entry in the list. A phone that has applied a recall keeps it even if the entry later disappears or the list breaks; the only way to end a recall is to republish the entry with `"lifted": true`.
+- A recall reaches a phone only when it next syncs: on Wi-Fi (or mobile data, if the parent allowed it), with downloads switched on, from this pack source. A phone that stays offline is not reached.
+- To recall a whole series, list every episode.
+- Rules and tests: A-RECALL-1 in [guards.md](guards.md).
 
 ---
 

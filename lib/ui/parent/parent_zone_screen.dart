@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
+import '../../models/kid_profile.dart';
 import '../../models/parent_studio_card.dart';
 import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
+import '../../services/library_packs/card_recalls.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
@@ -18,11 +20,16 @@ import 'content_controls_tab.dart';
 import 'family_cloud_screen.dart';
 import 'paywall_screen.dart';
 import 'profiles_tab.dart';
+import 'recalled_cards_notice.dart';
 import 'recently_seen_tab.dart';
 import 'suggest_and_about_tab.dart';
 
-/// Locked Parent Zone host screen (only reachable after passing Parent Gate,
-/// or directly on launch when Parent Device Mode is enabled).
+/// Parent Zone host screen. On a kid device it is reachable only after the
+/// Parent Gate. On a device set to open in the Parent Zone
+/// ([DeviceStartZone.parentZone]) it is the home screen, and the Parent Gate
+/// still stands in front of money, Family Cloud (invites and account),
+/// backups, sharing a card out of the app and the start zone itself
+/// (A-GATE-1).
 class ParentZoneScreen extends StatefulWidget {
   const ParentZoneScreen({
     super.key,
@@ -37,8 +44,9 @@ class ParentZoneScreen extends StatefulWidget {
     this.onStudioCardsChanged,
     this.onPreviewStudioCard,
     this.onOpenStudioEditor,
-    this.isParentDeviceHome = false,
-    this.onPreviewKidFeed,
+    this.isDeviceHome = false,
+    this.onEnterKidsZone,
+    this.recallLedger,
     this.onSyncFamilyCloud,
     this.familyCloudProviderFactory,
     this.onOpenContributorJoin,
@@ -64,17 +72,24 @@ class ParentZoneScreen extends StatefulWidget {
     PickedStudioMedia media,
     Map<String, List<int>> extraAudioFiles,
   )? onOpenStudioEditor;
-  final bool isParentDeviceHome;
-  final VoidCallback? onPreviewKidFeed;
+
+  /// This screen is the device's home screen, not one pushed over the feed.
+  final bool isDeviceHome;
+
+  /// The one "Kids Zone" switch: called with the child who is playing.
+  final void Function(String profileId)? onEnterKidsZone;
+
+  /// Recalled cards and their notes (A-RECALL-1).
+  final CardRecallLedger? recallLedger;
   final Future<FamilySyncResult?> Function()? onSyncFamilyCloud;
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
   final VoidCallback? onOpenContributorJoin;
   final EntitlementService? entitlementService;
 
-  /// Stands in front of the paywall, Restore and subscription management.
-  /// Without it those entry points stay closed, also in Parent Device Mode,
-  /// where this screen opens with no gate.
+  /// Stands in front of the paywall, Restore, subscription management,
+  /// Family Cloud, backups, sharing out and the start zone. Without it those
+  /// entry points stay closed, also where this screen opens with no gate.
   final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
   final Set<String> availableTopics;
@@ -91,7 +106,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   void initState() {
     super.initState();
     _settings = widget.initialSettings;
-    _tabIndex = widget.isParentDeviceHome ? 0 : 0;
+    _tabIndex = 0;
   }
 
   @override
@@ -126,8 +141,73 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     );
   }
 
-  void _openFamilyCloud() {
-    Navigator.of(context).push<void>(
+  /// Fresh proof of a grown-up; closed when there is no guard to ask.
+  Future<bool> _grownUpConfirmed() async {
+    final guard = widget.parentGateGuard;
+    if (guard == null) return false;
+    return guard.ensureCleared(context);
+  }
+
+  Future<void> _switchToKidsZone() async {
+    final enter = widget.onEnterKidsZone;
+    final profiles = _settings.profiles;
+    if (enter == null || profiles.isEmpty) return;
+    var profileId = (_settings.activeProfile ?? profiles.first).id;
+    if (profiles.length > 1) {
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          key: const ValueKey('kids-zone-child-picker'),
+          title: const Text('Who is playing?'),
+          children: [
+            for (final child in profiles)
+              SimpleDialogOption(
+                key: ValueKey('kids-zone-child-${child.id}'),
+                onPressed: () => Navigator.of(ctx).pop(child.id),
+                child: Row(
+                  children: [
+                    Text(child.avatar, style: const TextStyle(fontSize: 28)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        child.name,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+      if (picked == null || !mounted) return;
+      profileId = picked;
+    }
+    enter(profileId);
+  }
+
+  Future<void> _changeStartZone(DeviceStartZone zone) async {
+    if (zone == _settings.deviceStartZone) return;
+    if (!await _grownUpConfirmed() || !mounted) return;
+    _applySettings(
+      _settings.copyWith(deviceStartZone: zone, kidsZoneOpen: false),
+    );
+  }
+
+  Future<void> _openRecalledCards() async {
+    final ledger = widget.recallLedger;
+    if (ledger == null) return;
+    await showRecalledCardsDialog(context, ledger);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openFamilyCloud() async {
+    // Invites and the cloud account live here.
+    if (!await _grownUpConfirmed() || !mounted) return;
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => FamilyCloudScreen(
           settings: _settings,
@@ -151,15 +231,19 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   @override
   Widget build(BuildContext context) {
     final activeProfile = _settings.activeProfile;
+    final hasKidsZoneSwitch =
+        widget.onEnterKidsZone != null && _settings.profiles.isNotEmpty;
+    final recallLedger = widget.recallLedger;
+    final unseenRecalls = recallLedger?.unseenNoteCount ?? 0;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.isParentDeviceHome ? 'Parent Studio & Zone' : 'Parent Zone',
+          widget.isDeviceHome ? 'Parent Studio & Zone' : 'Parent Zone',
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
         automaticallyImplyLeading: false,
-        leading: widget.isParentDeviceHome
+        leading: widget.isDeviceHome || hasKidsZoneSwitch
             ? null
             : IconButton(
                 icon: const Icon(Icons.arrow_back_rounded),
@@ -167,70 +251,28 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
                 onPressed: () => Navigator.of(context).pop(),
               ),
         actions: [
-          if (widget.isParentDeviceHome && widget.onPreviewKidFeed != null)
+          if (hasKidsZoneSwitch)
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: FilledButton.tonalIcon(
-                onPressed: widget.onPreviewKidFeed,
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Preview Kid Feed'),
+                key: const ValueKey('parent-zone-kids-zone-btn'),
+                onPressed: _switchToKidsZone,
+                icon: const Icon(Icons.child_care_rounded, size: 18),
+                label: const Text('Kids Zone'),
               ),
             ),
         ],
       ),
-      body: switch (_tabIndex) {
-        0 => widget.studioRepository != null
-            ? ParentStudioTab(
-                settings: _settings,
-                repository: widget.studioRepository!,
-                mediaPicker: widget.mediaPicker,
-                shareService: widget.shareService,
-                voiceRecorder: widget.voiceRecorder,
-                onCardsChanged: widget.onStudioCardsChanged,
-                onPreviewCard: widget.onPreviewStudioCard,
-                onOpenStudioEditor: widget.onOpenStudioEditor,
-                onOpenFamilyCloud: _openFamilyCloud,
-                onSyncFamilyCloud: widget.onSyncFamilyCloud == null
-                    ? null
-                    : () async {
-                        await widget.onSyncFamilyCloud!();
-                      },
-              )
-            : const Center(child: Text('Parent Studio storage initializing…')),
-        1 => ProfilesTab(
-            settings: _settings,
-            onSettingsChanged: _applySettings,
-          ),
-        2 => activeProfile != null
-            ? RecentlySeenTab(
-                profile: activeProfile,
-                onProfileChanged: (p) =>
-                    _applySettings(_settings.updateProfile(p)),
-              )
-            : const Center(child: Text('Add a child profile first.')),
-        3 => activeProfile != null
-            ? ContentControlsTab(
-                settings: _settings,
-                profile: activeProfile,
-                availableTopics: widget.availableTopics,
-                onSettingsChanged: _applySettings,
-                onProfileChanged: (p) =>
-                    _applySettings(_settings.updateProfile(p)),
-              )
-            : const Center(child: Text('Add a child profile first.')),
-        _ => SuggestAndAboutTab(
-            settings: _settings,
-            stateStore: widget.stateStore,
-            suggestionService: widget.suggestionService,
-            onSettingsChanged: _applySettings,
-            entitlementService: widget.entitlementService,
-            parentGateGuard: widget.parentGateGuard,
-            onEntitlementUpdated: (snap) {
-              widget.onEntitlementUpdated?.call(snap);
-              if (mounted) setState(() {});
-            },
-          ),
-      },
+      body: Column(
+        children: [
+          if (recallLedger != null && unseenRecalls > 0)
+            RecallNoticeBanner(
+              unseenCount: unseenRecalls,
+              onOpen: _openRecalledCards,
+            ),
+          Expanded(child: _buildTab(activeProfile)),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
@@ -258,5 +300,67 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
         ],
       ),
     );
+  }
+
+  Widget _buildTab(KidProfile? activeProfile) {
+    return switch (_tabIndex) {
+        0 => widget.studioRepository != null
+            ? ParentStudioTab(
+                settings: _settings,
+                repository: widget.studioRepository!,
+                mediaPicker: widget.mediaPicker,
+                shareService: widget.shareService,
+                voiceRecorder: widget.voiceRecorder,
+                onCardsChanged: widget.onStudioCardsChanged,
+                onPreviewCard: widget.onPreviewStudioCard,
+                onOpenStudioEditor: widget.onOpenStudioEditor,
+                onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),
+                confirmGrownUp: _grownUpConfirmed,
+                onSyncFamilyCloud: widget.onSyncFamilyCloud == null
+                    ? null
+                    : () async {
+                        await widget.onSyncFamilyCloud!();
+                      },
+              )
+            : const Center(child: Text('Parent Studio storage initializing…')),
+        1 => ProfilesTab(
+            settings: _settings,
+            onSettingsChanged: _applySettings,
+          ),
+        2 => activeProfile != null
+            ? RecentlySeenTab(
+                profile: activeProfile,
+                onProfileChanged: (p) =>
+                    _applySettings(_settings.updateProfile(p)),
+              )
+            : const Center(child: Text('Add a child profile first.')),
+        3 => activeProfile != null
+            ? ContentControlsTab(
+                settings: _settings,
+                profile: activeProfile,
+                availableTopics: widget.availableTopics,
+                onSettingsChanged: _applySettings,
+                onProfileChanged: (p) =>
+                    _applySettings(_settings.updateProfile(p)),
+                onDeviceStartZoneChanged: widget.parentGateGuard == null
+                    ? null
+                    : (zone) => unawaited(_changeStartZone(zone)),
+                recalledCardCount: widget.recallLedger?.notes.length ?? 0,
+                onOpenRecalledCards: () => unawaited(_openRecalledCards()),
+              )
+            : const Center(child: Text('Add a child profile first.')),
+        _ => SuggestAndAboutTab(
+            settings: _settings,
+            stateStore: widget.stateStore,
+            suggestionService: widget.suggestionService,
+            onSettingsChanged: _applySettings,
+            entitlementService: widget.entitlementService,
+            parentGateGuard: widget.parentGateGuard,
+            onEntitlementUpdated: (snap) {
+              widget.onEntitlementUpdated?.call(snap);
+              if (mounted) setState(() {});
+            },
+          ),
+    };
   }
 }

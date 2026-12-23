@@ -245,7 +245,9 @@ void main() {
       );
       await tester.runAsync(() => store.save(AppSettings(
             onboardingCompleted: true,
-            parentDeviceMode: parentDevice,
+            deviceStartZone: parentDevice
+                ? DeviceStartZone.parentZone
+                : DeviceStartZone.kidsZone,
             // The topic picker is a kid screen that needs no web view.
             startOnMode: StartOnMode.topicPicker,
             libraryPackMode: LibraryPackMode.bundled,

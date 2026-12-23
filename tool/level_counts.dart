@@ -18,8 +18,10 @@
 // prerequisite ships in the same or an earlier pack. For every path it runs
 // the age checks: an age_set has no gap and stays inside 2 to 8, the legacy
 // age_range / min_age / max_age agree with it, no card is without ages, and
-// every episode of one series carries the same ages. Problems are printed and
-// the exit code is 1.
+// every episode of one series carries the same ages. A pack root's recall list
+// (`recalls` in `index.json`) is checked too: a known reason (safety, legal,
+// coppa), a short plain note, a date, and no recalled card still listed as
+// "library". Problems are printed and the exit code is 1.
 import 'dart:convert';
 import 'dart:io';
 
@@ -108,7 +110,7 @@ List<PackCheckProblem> _checkPackRoot(String path) {
       ],
     ));
   }
-  return checkPacks(packs);
+  return [...checkPacks(packs), ...checkRecallList(decoded['recalls'], packs)];
 }
 
 /// Raw approved entries per command-line path, for the age checks.

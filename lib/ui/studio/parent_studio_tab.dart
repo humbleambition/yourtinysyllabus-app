@@ -27,6 +27,7 @@ class ParentStudioTab extends StatefulWidget {
     this.onOpenStudioEditor,
     this.onOpenFamilyCloud,
     this.onSyncFamilyCloud,
+    this.confirmGrownUp,
   });
 
   final AppSettings settings;
@@ -44,6 +45,10 @@ class ParentStudioTab extends StatefulWidget {
   )? onOpenStudioEditor;
   final VoidCallback? onOpenFamilyCloud;
   final Future<void> Function()? onSyncFamilyCloud;
+
+  /// Asked before a card is shared out of the app (the system share sheet
+  /// leads to other apps). The Parent Zone passes its Parent Gate check.
+  final Future<bool> Function()? confirmGrownUp;
 
   @override
   State<ParentStudioTab> createState() => _ParentStudioTabState();
@@ -266,6 +271,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
   }
 
   Future<void> _exportCard(ParentStudioCardManifest card) async {
+    final confirm = widget.confirmGrownUp;
+    if (confirm != null && (!await confirm() || !mounted)) return;
     try {
       final zipBytes = await widget.repository.exportYtsCardBytes(card.id);
       await _shareService.shareYtsCard(

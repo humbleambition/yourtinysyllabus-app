@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import 'card_recalls.dart';
 
 /// Checks a set of exported library packs against the export rules the app
 /// relies on (`docs/vps-packs-and-family-sync.md` 1.5 and 1.5b):
@@ -87,6 +88,79 @@ List<PackCheckProblem> checkPacks(
               : 'needs rung "$need", which no pack ships',
         ));
       }
+    }
+  }
+  return problems;
+}
+
+/// Checks the `recalls` list of a pack `index.json` before it is published
+/// (A-RECALL-1). The list is only for a serious safety, legal or COPPA pull,
+/// and every entry is read by a parent, so each one must give a known reason
+/// and a short plain note. [rawRecalls] is the raw JSON value (null when the
+/// index has no list); [packsInIndexOrder] is as for [checkPacks].
+///
+/// The app is more forgiving on purpose: it hides a card for any entry with a
+/// usable id, because hiding is the safe side. These checks are what keeps the
+/// list from being used for an ordinary retirement.
+List<PackCheckProblem> checkRecallList(
+  Object? rawRecalls,
+  List<({String packId, List<Map<String, dynamic>> cards})> packsInIndexOrder,
+) {
+  const where = 'recalls';
+  if (rawRecalls == null) return const [];
+  if (rawRecalls is! List) {
+    return const [PackCheckProblem(where, '?', 'recalls is not a list')];
+  }
+  final problems = <PackCheckProblem>[];
+  final stillApproved = <String, String>{
+    for (final pack in packsInIndexOrder)
+      for (final card in pack.cards)
+        if (_approved(card)) (card['id'] ?? '').toString(): pack.packId,
+  };
+  final seen = <String>{};
+  final reasons = RecallReason.values.map((r) => r.name).join(', ');
+
+  for (final entry in rawRecalls) {
+    if (entry is! Map) {
+      problems.add(
+          const PackCheckProblem(where, '?', 'recall entry is not an object'));
+      continue;
+    }
+    final id = (entry['card_id'] ?? entry['id'] ?? '').toString().trim();
+    void problem(String message) =>
+        problems.add(PackCheckProblem(where, id.isEmpty ? '?' : id, message));
+
+    if (!CardRecall.isSafeCardId(id)) {
+      problem('card_id is missing or not a plain id (the app would skip it)');
+      continue;
+    }
+    if (!seen.add(id)) problem('listed more than once');
+    if (entry['lifted'] != null && entry['lifted'] is! bool) {
+      problem('lifted is not true or false');
+    }
+    final lifted = entry['lifted'] == true;
+
+    if (RecallReason.parse(entry['reason']) == null) {
+      problem('reason "${entry['reason'] ?? ''}" is not one of: $reasons '
+          '(to retire a card, take away its "library" state instead)');
+    }
+    if (lifted) continue;
+
+    final note = (entry['note'] ?? '').toString().trim();
+    if (note.isEmpty) {
+      problem('has no note for the parent');
+    } else if (note.length > CardRecall.maxNoteLength) {
+      problem('note is longer than ${CardRecall.maxNoteLength} characters');
+    }
+    if (RegExp(r'https?://|www\.', caseSensitive: false).hasMatch(note)) {
+      problem('note holds a link (the app shows plain text only)');
+    }
+    if (DateTime.tryParse((entry['recalled_at'] ?? '').toString()) == null) {
+      problem('has no valid recalled_at date');
+    }
+    final pack = stillApproved[id];
+    if (pack != null) {
+      problem('is recalled but pack "$pack" still lists it as "library"');
     }
   }
   return problems;

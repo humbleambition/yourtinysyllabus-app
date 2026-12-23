@@ -30,7 +30,8 @@ class SuggestAndAboutTab extends StatefulWidget {
   final void Function(AppSettings updated) onSettingsChanged;
   final EntitlementService? entitlementService;
 
-  /// Stands in front of the paywall and Restore. Without it neither opens.
+  /// Stands in front of the paywall, Restore and the backup dialog. Without
+  /// it none of them opens.
   final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
@@ -72,6 +73,11 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
   }
 
   Future<void> _showExportImportDialog() async {
+    // A backup holds the children's names and birthdays, and importing one
+    // replaces the family set-up, the cloud account included.
+    final guard = widget.parentGateGuard;
+    if (guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
     final exported = widget.stateStore.exportBackupJson(widget.settings);
 
     await showDialog<void>(
@@ -79,7 +85,10 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
       builder: (_) => _ExportImportBackupDialog(
         exportedJson: exported,
         stateStore: widget.stateStore,
-        onRestored: widget.onSettingsChanged,
+        // Where this device opens is its own choice, never the backup's.
+        onRestored: (restored) => widget.onSettingsChanged(
+          restored.keepingDeviceZoneOf(widget.settings),
+        ),
         parentMessenger: ScaffoldMessenger.maybeOf(context),
       ),
     );

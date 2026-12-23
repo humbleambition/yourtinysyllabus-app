@@ -130,6 +130,8 @@ class _CardFeedViewState extends State<CardFeedView> {
   }
 
   void _jumpToStart() {
+    // The app may still hold this controller after the feed left the screen.
+    if (!mounted) return;
     if (_pageController.hasClients) {
       _pageController.jumpToPage(0);
     }

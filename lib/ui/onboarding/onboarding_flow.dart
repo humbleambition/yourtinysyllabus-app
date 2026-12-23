@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
 
 /// 60-Second First-Run Onboarding (3 quick steps):
@@ -13,7 +14,8 @@ class OnboardingFlow extends StatefulWidget {
     this.onJoinContributor,
   });
 
-  final void Function(KidProfile profile) onComplete;
+  /// The first child, and where this device opens from now on.
+  final void Function(KidProfile profile, DeviceStartZone startZone) onComplete;
   final VoidCallback? onJoinContributor;
 
   @override
@@ -33,6 +35,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   bool _zhTwEnabled = true;
   bool _esEnabled = false;
   bool _showZhuyin = true;
+  DeviceStartZone _startZone = DeviceStartZone.kidsZone;
 
   @override
   void dispose() {
@@ -135,14 +138,18 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                         if (_step < 2) {
                           setState(() => _step += 1);
                         } else {
-                          widget.onComplete(_buildProfile());
+                          widget.onComplete(_buildProfile(), _startZone);
                         }
                       },
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16),
                       ),
                       child: Text(
-                        _step < 2 ? 'Next' : 'Start Swiping!',
+                        _step < 2
+                            ? 'Next'
+                            : _startZone == DeviceStartZone.kidsZone
+                                ? 'Start Swiping!'
+                                : 'Open Parent Zone',
                         style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -467,8 +474,16 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   Widget _buildStep3Launch() {
     final profile = _buildProfile();
+    return Center(
+      child: SingleChildScrollView(
+        child: _buildStep3Body(profile),
+      ),
+    );
+  }
+
+  Widget _buildStep3Body(KidProfile profile) {
     return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(profile.avatar, style: const TextStyle(fontSize: 72)),
         const SizedBox(height: 16),
@@ -506,6 +521,39 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Who uses this device?',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0F172A),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<DeviceStartZone>(
+          key: const ValueKey('onboarding-start-zone'),
+          segments: const [
+            ButtonSegment(
+              value: DeviceStartZone.kidsZone,
+              label: Text('My child'),
+            ),
+            ButtonSegment(
+              value: DeviceStartZone.parentZone,
+              label: Text('Only grown-ups'),
+            ),
+          ],
+          selected: {_startZone},
+          onSelectionChanged: (s) => setState(() => _startZone = s.first),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _startZone == DeviceStartZone.kidsZone
+              ? 'Opens in the Kids Zone. Everything else stays behind the Parent Gate.'
+              : 'Opens in the Parent Zone. Tap Kids Zone there to hand it to a child. Pick this only for a phone your child does not use alone.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
         ),
       ],
     );

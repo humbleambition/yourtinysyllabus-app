@@ -9,6 +9,7 @@ import '../../engine/ladder_gate.dart';
 import '../../models/learning_card.dart';
 import '../../storage/offline_storage_manager.dart';
 import '../family_cloud/family_cloud_provider.dart';
+import 'card_recalls.dart';
 import 'library_pack_client.dart';
 import 'library_pack_models.dart';
 import 'library_pack_source.dart';
@@ -31,6 +32,9 @@ import 'library_pack_source.dart';
 /// - **Revocation is not deletion** (A-REVOKE-1): a card that loses `library`
 ///   in a later manifest is never downloaded again, but a copy already in the
 ///   bank stays and keeps playing until normal space clean-up removes it.
+/// - **Recall is separate** (A-RECALL-1): only a card named in the index's
+///   `recalls` list is taken out of the feed, and its saved copy is set aside,
+///   not deleted ([recalls]).
 class LibraryPackManager {
   LibraryPackManager({
     required this.storage,
@@ -49,6 +53,10 @@ class LibraryPackManager {
   /// Can be changed at any time; a sync pass that is running stops at its next
   /// step when it was started for another source.
   LibraryPackSourceConfig source;
+
+  /// Recalled cards and the notes a grown-up sees about them.
+  late final CardRecallLedger recalls =
+      CardRecallLedger(storage: storage, stateDir: stateDir);
 
   final Map<String, LearningCard> _cachedCatalog = {};
   final Map<String, String> _etags = {};
@@ -85,6 +93,8 @@ class LibraryPackManager {
         final rung = card.ladderRungId;
         if (rung == null || rung.isEmpty) continue;
         if (!card.isApprovedLibraryCard) continue;
+        // A recalled card will never arrive, so its rung holds nothing back.
+        if (recalls.isRecalled(card.id)) continue;
         if (!OfflineStorageManager.isAppVersionCompatible(
           storage.currentAppVersion,
           card.minAppVersion,
@@ -120,6 +130,7 @@ class LibraryPackManager {
     await stateDir.create(recursive: true);
     await _loadCatalog();
     await _loadSyncState();
+    await recalls.load();
     await _pruneMissingFromBucket1();
     _initialized = true;
   }
@@ -223,6 +234,7 @@ class LibraryPackManager {
     final rejectedUnapprovedIds = <String>[];
     final refusedCards = <String, String>{};
     final failedIds = <String, String>{};
+    final RecallChange recallChange;
 
     final sourceKey = active.indexUri.toString();
     final LibraryPackIndex packIndex;
@@ -242,6 +254,8 @@ class LibraryPackManager {
       }
       _remember('index.json', body, etag);
       packIndex = index;
+      // Recalls first, before anything is downloaded on this pass.
+      recallChange = await _applyRecalls(index.recalls, now);
     } catch (err) {
       return PackSyncReport(
         skippedDueToOffline: err is SocketException,
@@ -293,6 +307,10 @@ class LibraryPackManager {
         for (final card in manifest.cards) {
           if (!card.isApprovedLibraryCard) {
             rejectedUnapprovedIds.add(card.id);
+            continue;
+          }
+          if (recalls.isRecalled(card.id)) {
+            refusedCards[card.id] = 'recalled';
             continue;
           }
           if (!OfflineStorageManager.isAppVersionCompatible(
@@ -372,7 +390,35 @@ class LibraryPackManager {
       failedIds: failedIds,
       cachedUnplayedMinutes: (updatedSeconds / 60).ceil(),
       targetMinutes: targetDuration.minutes,
+      recalledCardIds: recallChange.hidden,
+      restoredCardIds: [for (final c in recallChange.restored) c.id],
     );
+  }
+
+  /// Hides what the recall list names and puts back what it lifts. The saved
+  /// copies are moved, never deleted (see [CardRecallLedger]).
+  Future<RecallChange> _applyRecalls(
+    List<CardRecall> list,
+    DateTime? now,
+  ) async {
+    final change = await recalls.apply(
+      list,
+      now: now,
+      cardFor: (id) =>
+          _cachedCatalog[id] ??
+          LearningCard.bundledSamples.where((c) => c.id == id).firstOrNull,
+    );
+    for (final id in change.hidden) {
+      _cachedCatalog.remove(id);
+    }
+    for (final card in change.restored) {
+      _cachedCatalog[card.id] = card;
+    }
+    if (change.hidden.isNotEmpty || change.restored.isNotEmpty) {
+      await _saveCatalog();
+    }
+    if (change.feedChanged) recalls.onFeedChanged?.call();
+    return change;
   }
 
   /// Reads one JSON pack file and checks it with [parse] before the caller may

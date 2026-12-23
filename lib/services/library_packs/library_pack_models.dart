@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import 'card_recalls.dart';
 import 'pack_checks.dart';
 
 /// Top-level `/packs/index.json` served read-only from our VPS.
@@ -8,12 +9,17 @@ class LibraryPackIndex {
     required this.generatedAt,
     required this.baseUrl,
     this.packs = const [],
+    this.recalls = const [],
   });
 
   final int schemaVersion;
   final DateTime generatedAt;
   final String baseUrl;
   final List<LibraryPackSummary> packs;
+
+  /// The recall list (A-RECALL-1): cards pulled for a serious safety, legal or
+  /// COPPA reason. Not the way to retire a card; that is losing `library`.
+  final List<CardRecall> recalls;
 
   /// Refuses (throws) an index that is not a version 1 pack list, so an error
   /// page or a wrong file is never read as "no packs".
@@ -26,6 +32,7 @@ class LibraryPackIndex {
       baseUrl: (json['base_url'] ?? 'https://yourtinysyllabus.app/packs')
           .toString(),
       packs: rawPacks.map(LibraryPackSummary.fromJson).toList(),
+      recalls: CardRecall.parseList(json['recalls']),
     );
   }
 }
@@ -412,6 +419,8 @@ class PackSyncReport {
     this.failedIds = const {},
     this.cachedUnplayedMinutes = 0,
     this.targetMinutes = 30,
+    this.recalledCardIds = const [],
+    this.restoredCardIds = const [],
   });
 
   final bool fetchedIndex;
@@ -428,6 +437,12 @@ class PackSyncReport {
   final Map<String, String> failedIds;
   final int cachedUnplayedMinutes;
   final int targetMinutes;
+
+  /// Cards this pass took out of the feed because the recall list names them.
+  final List<String> recalledCardIds;
+
+  /// Cards whose recall was lifted and whose saved copy is playing again.
+  final List<String> restoredCardIds;
 
   bool get hasErrors => failedIds.isNotEmpty;
 }

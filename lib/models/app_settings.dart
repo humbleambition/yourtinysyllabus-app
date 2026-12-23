@@ -7,6 +7,26 @@ enum StartOnMode {
   topicPicker,
 }
 
+/// Which zone this device opens in. Chosen per device, kept on the device, and
+/// changed only behind the Parent Gate.
+enum DeviceStartZone {
+  /// A shared or kid device: opens in the Kids Zone (Card Reel or Topic
+  /// Picker); everything else needs the 3-second hold and the Parent Gate.
+  kidsZone,
+
+  /// A grown-up's own, unshared phone: opens in the Parent Zone.
+  parentZone;
+
+  /// Anything not understood opens in the Kids Zone. [legacyParentDeviceMode]
+  /// is the older "Parent Device Mode" switch, read only when no zone is saved.
+  static DeviceStartZone parse(Object? raw, {Object? legacyParentDeviceMode}) {
+    if (raw == null) {
+      return legacyParentDeviceMode == true ? parentZone : kidsZone;
+    }
+    return raw == parentZone.name ? parentZone : kidsZone;
+  }
+}
+
 enum GoodnightTimerMode {
   off,
   minutes15,
@@ -38,7 +58,8 @@ class AppSettings {
     this.goodnightTimerMode = GoodnightTimerMode.off,
     this.offlineBankDuration = OfflineBankDuration.min30,
     this.parentStudioCapMb = 250,
-    this.parentDeviceMode = false,
+    this.deviceStartZone = DeviceStartZone.kidsZone,
+    this.kidsZoneOpen = false,
     this.contributorMode = false,
     this.autoOffloadBucket2 = true,
     this.familyCloudConfig = const FamilyCloudConfig(),
@@ -58,7 +79,14 @@ class AppSettings {
   final GoodnightTimerMode goodnightTimerMode;
   final OfflineBankDuration offlineBankDuration;
   final int parentStudioCapMb;
-  final bool parentDeviceMode;
+
+  /// Where this device opens; see [DeviceStartZone].
+  final DeviceStartZone deviceStartZone;
+
+  /// On a device that opens in the Parent Zone: a grown-up switched to the
+  /// Kids Zone. Saved, so closing and reopening the app is not a way back; it
+  /// is cleared only after the 3-second hold and the Parent Gate.
+  final bool kidsZoneOpen;
   final bool contributorMode;
   final bool autoOffloadBucket2;
   final FamilyCloudConfig familyCloudConfig;
@@ -76,6 +104,18 @@ class AppSettings {
         mode: libraryPackMode,
         manifestUrl: libraryPacksBaseUrl,
         cdnBaseUrl: libraryPacksCdnBaseUrl,
+      );
+
+  /// The Parent Zone is this device's home screen right now. False on every
+  /// kid device, and while the Kids Zone is open on a grown-up's device.
+  bool get showsParentZoneHome =>
+      deviceStartZone == DeviceStartZone.parentZone && !kidsZoneOpen;
+
+  /// A backup carries profiles and settings, never another device's zone: the
+  /// device it is restored on keeps its own.
+  AppSettings keepingDeviceZoneOf(AppSettings device) => copyWith(
+        deviceStartZone: device.deviceStartZone,
+        kidsZoneOpen: device.kidsZoneOpen,
       );
 
   int get parentStudioCapBytes => parentStudioCapMb * 1024 * 1024;
@@ -120,7 +160,8 @@ class AppSettings {
     GoodnightTimerMode? goodnightTimerMode,
     OfflineBankDuration? offlineBankDuration,
     int? parentStudioCapMb,
-    bool? parentDeviceMode,
+    DeviceStartZone? deviceStartZone,
+    bool? kidsZoneOpen,
     bool? contributorMode,
     bool? autoOffloadBucket2,
     FamilyCloudConfig? familyCloudConfig,
@@ -140,7 +181,8 @@ class AppSettings {
       goodnightTimerMode: goodnightTimerMode ?? this.goodnightTimerMode,
       offlineBankDuration: offlineBankDuration ?? this.offlineBankDuration,
       parentStudioCapMb: parentStudioCapMb ?? this.parentStudioCapMb,
-      parentDeviceMode: parentDeviceMode ?? this.parentDeviceMode,
+      deviceStartZone: deviceStartZone ?? this.deviceStartZone,
+      kidsZoneOpen: kidsZoneOpen ?? this.kidsZoneOpen,
       contributorMode: contributorMode ?? this.contributorMode,
       autoOffloadBucket2: autoOffloadBucket2 ?? this.autoOffloadBucket2,
       familyCloudConfig: familyCloudConfig ?? this.familyCloudConfig,
@@ -166,7 +208,8 @@ class AppSettings {
         'goodnightTimerMode': goodnightTimerMode.name,
         'offlineBankDuration': offlineBankDuration.name,
         'parentStudioCapMb': parentStudioCapMb,
-        'parentDeviceMode': parentDeviceMode,
+        'deviceStartZone': deviceStartZone.name,
+        'kidsZoneOpen': kidsZoneOpen,
         'contributorMode': contributorMode,
         'autoOffloadBucket2': autoOffloadBucket2,
         'familyCloudConfig': familyCloudConfig.toJson(),
@@ -231,7 +274,13 @@ class AppSettings {
       goodnightTimerMode: parseTimer(json['goodnightTimerMode']?.toString()),
       offlineBankDuration: parseBank(json['offlineBankDuration']?.toString()),
       parentStudioCapMb: (json['parentStudioCapMb'] as num?)?.toInt() ?? 250,
-      parentDeviceMode: (json['parentDeviceMode'] as bool?) ?? false,
+      deviceStartZone: DeviceStartZone.parse(
+        json['deviceStartZone'],
+        legacyParentDeviceMode: json['parentDeviceMode'],
+      ),
+      // Anything but a plain "false" keeps the Kids Zone open.
+      kidsZoneOpen:
+          json['kidsZoneOpen'] != null && json['kidsZoneOpen'] != false,
       contributorMode: (json['contributorMode'] as bool?) ?? false,
       autoOffloadBucket2: (json['autoOffloadBucket2'] as bool?) ?? true,
       familyCloudConfig: cloudConfig,

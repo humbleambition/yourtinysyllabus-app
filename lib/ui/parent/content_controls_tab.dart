@@ -15,6 +15,9 @@ class ContentControlsTab extends StatelessWidget {
     required this.onSettingsChanged,
     required this.onProfileChanged,
     this.availableTopics = const <String>{},
+    this.onDeviceStartZoneChanged,
+    this.recalledCardCount = 0,
+    this.onOpenRecalledCards,
   });
 
   final AppSettings settings;
@@ -22,6 +25,14 @@ class ContentControlsTab extends StatelessWidget {
   final void Function(AppSettings updated) onSettingsChanged;
   final void Function(KidProfile updated) onProfileChanged;
   final Set<String> availableTopics;
+
+  /// Asked to change where this device opens. The Parent Zone puts the Parent
+  /// Gate in front of it; without a handler the choice cannot be changed.
+  final void Function(DeviceStartZone zone)? onDeviceStartZoneChanged;
+
+  /// Recalled cards that were on this device (A-RECALL-1).
+  final int recalledCardCount;
+  final VoidCallback? onOpenRecalledCards;
 
   static const Map<String, String> _topicLabels = {
     'colors': 'Colors',
@@ -226,19 +237,34 @@ class ContentControlsTab extends StatelessWidget {
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'Parent Device Mode',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    'Open directly into Parent Studio & Parent Zone on launch (for a parent’s own phone), with a one-tap Preview Kid Feed button.',
-                  ),
-                  value: settings.parentDeviceMode,
-                  onChanged: (v) => onSettingsChanged(
-                    settings.copyWith(parentDeviceMode: v),
-                  ),
+                const Text(
+                  'This device opens in',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<DeviceStartZone>(
+                  key: const ValueKey('device-start-zone'),
+                  segments: const [
+                    ButtonSegment(
+                      value: DeviceStartZone.kidsZone,
+                      label: Text('Kids Zone'),
+                    ),
+                    ButtonSegment(
+                      value: DeviceStartZone.parentZone,
+                      label: Text('Parent Zone'),
+                    ),
+                  ],
+                  selected: {settings.deviceStartZone},
+                  onSelectionChanged: onDeviceStartZoneChanged == null
+                      ? null
+                      : (s) => onDeviceStartZoneChanged!(s.first),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Kids Zone: for a device your child uses. It opens on the cards, and everything else needs the 3-second hold and the Parent Gate.\n'
+                  'Parent Zone: only for a grown-up’s own phone. It opens here; tap Kids Zone to hand it to a child, and getting back needs the hold and the Parent Gate. '
+                  'Changing this asks the Parent Gate.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
                 ),
               ],
             ),
@@ -307,6 +333,24 @@ class ContentControlsTab extends StatelessWidget {
                     settings.copyWith(allowCellularLibraryDownloads: v),
                   ),
                 ),
+                if (recalledCardCount > 0 && onOpenRecalledCards != null)
+                  ListTile(
+                    key: const ValueKey('controls-recalled-cards-tile'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.report_gmailerrorred_rounded,
+                        color: Color(0xFFB45309)),
+                    title: Text(
+                      recalledCardCount == 1
+                          ? '1 recalled card'
+                          : '$recalledCardCount recalled cards',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Hidden from the feed. See why, or remove the saved copies.',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: onOpenRecalledCards,
+                  ),
                 const SizedBox(height: 16),
                 const Text(
                   'Bucket 2: Parent Studio Storage Cap (isolated from Bucket 1)',

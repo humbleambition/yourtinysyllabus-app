@@ -107,8 +107,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   bool _parentGateInProgress = false;
   bool _purchaseGateInProgress = false;
 
-  /// Proof that a grown-up just passed the Parent Gate. Buying, restoring and
-  /// managing a subscription all check it, also in Parent Device Mode.
+  /// Proof that a grown-up just passed the Parent Gate. Money, Family Cloud,
+  /// backups, sharing out and the device's start zone all check it, also on a
+  /// device that opens in the Parent Zone.
   final ParentGateSession _parentGateSession = ParentGateSession();
   late final ParentGateGuard _parentGateGuard = ParentGateGuard(
     session: _parentGateSession,
@@ -120,7 +121,6 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   bool _ready = false;
   bool _goodnightActive = false;
   KidIdleState _idleState = KidIdleState.active;
-  bool _previewingKidFeedInParentMode = false;
   String? _selectedTopicFilter;
 
   AppSettings _settings = const AppSettings();
@@ -211,6 +211,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       source: loaded.libraryPackSource,
     );
     await _libraryPackManager!.initialize();
+    // A recall takes its card out of the feed at once, mid-visit included.
+    _libraryPackManager!.recalls.onFeedChanged = () {
+      if (mounted) setState(_rebuildFeedQueue);
+    };
     _entitlementService = EntitlementService(
       provider: widget.billingProvider ??
           StoreBillingProvider(adapter: createPlatformStoreAdapter()),
@@ -237,10 +241,12 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _handledInitialDeepLink = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final isActiveKidDevice = _settings.onboardingCompleted &&
-            !_settings.parentDeviceMode &&
-            !_settings.contributorMode;
-        if (isActiveKidDevice) {
+        // Once a child profile exists an invite changes the family set-up,
+        // so it meets the Parent Gate on every device, whichever zone it
+        // opens in.
+        final needsParentGate =
+            _settings.onboardingCompleted && !_settings.contributorMode;
+        if (needsParentGate) {
           unawaited(_openProtectedDeepLinkJoin(widget.initialDeepLink!));
         } else {
           unawaited(_openJoinContributor(initialLink: widget.initialDeepLink));
@@ -254,7 +260,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       unawaited(_refillLibraryPacks());
     }
     if (_settings.onboardingCompleted &&
-        !_settings.parentDeviceMode &&
+        !_settings.showsParentZoneHome &&
         !_settings.contributorMode) {
       unawaited(_wakeLock.markCardActive());
     }
@@ -264,9 +270,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (!_ready || _goodnightActive) return false;
     if (_settings.contributorMode || !_settings.onboardingCompleted) return false;
     if (_settings.activeProfile == null) return false;
-    if (_settings.parentDeviceMode && !_previewingKidFeedInParentMode) {
-      return false;
-    }
+    if (_settings.showsParentZoneHome) return false;
     final showTopicPicker =
         _settings.startOnMode == StartOnMode.topicPicker &&
             _selectedTopicFilter == null;
@@ -492,8 +496,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     return result;
   }
 
-  /// Parent Gate shown in front of a money action when clearance has run out
-  /// or was never given (Parent Device Mode opens with no gate).
+  /// Parent Gate shown in front of a guarded action when clearance has run
+  /// out or was never given (a device that opens in the Parent Zone shows it
+  /// with no gate).
   Future<bool> _promptParentGateForPurchase(BuildContext context) async {
     // Its own flag: the Parent Zone keeps _parentGateInProgress set for as
     // long as it is open, and clearance can run out while a grown-up is in it.
@@ -629,7 +634,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       ...?_libraryPackManager?.cachedLibraryCards,
       ..._parentStudioCards.map((c) => c.toLearningCard()),
     ];
+    final recalls = _libraryPackManager?.recalls;
     for (final card in raw) {
+      // A recalled card (A-RECALL-1) is not offered, the built-in samples
+      // included. Cards a family made are theirs and are never recalled.
+      if (card.source != CardSourceBucket.parentStudio &&
+          (recalls?.isRecalled(card.id) ?? false)) {
+        continue;
+      }
       final existing = byId[card.id];
       if (existing == null ||
           (existing.source == CardSourceBucket.bundledSample &&
@@ -777,12 +789,24 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             !prevProfile.enabledTopics.containsAll(nextProfile.enabledTopics) ||
             prevProfile.languageWeights.toString() !=
                 nextProfile.languageWeights.toString());
+    // The Parent Zone stops being this device's home screen: the Kids Zone
+    // was opened from it, or the device was set to open in the Kids Zone.
+    final leavesParentHome =
+        _settings.showsParentZoneHome && !updated.showsParentZoneHome;
+    if (leavesParentHome) {
+      // The parent side is closed, so its clearance ends here.
+      _parentGateSession.revoke();
+      _goodnightTimer.resetSession();
+    }
     // At once, so a download pass that is still running stops too.
     _libraryPackManager?.source = updated.libraryPackSource;
     setState(() {
       _settings = updated;
-      if (!updated.parentDeviceMode) {
-        _previewingKidFeedInParentMode = false;
+      if (leavesParentHome) {
+        // A fresh visit: the Topic Picker again, if that is the start screen.
+        _selectedTopicFilter = null;
+        _goodnightActive = false;
+        _idleState = KidIdleState.active;
       }
       if (timerChanged) {
         _goodnightActive = false;
@@ -796,6 +820,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _feedController?.jumpToStart();
       });
+    }
+    if (leavesParentHome) {
+      unawaited(_wakeLock.markCardActive());
     }
     _syncIdleMonitor();
     _rebuildFamilySyncService();
@@ -813,12 +840,42 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     unawaited(_stateStore.save(updated));
   }
 
-  void _handleOnboardingComplete(KidProfile firstProfile) {
-    final updated = _settings
-        .addProfile(firstProfile, makeActive: true)
-        .copyWith(onboardingCompleted: true);
+  void _handleOnboardingComplete(
+    KidProfile firstProfile,
+    DeviceStartZone startZone,
+  ) {
+    final updated = _settings.addProfile(firstProfile, makeActive: true).copyWith(
+          onboardingCompleted: true,
+          deviceStartZone: startZone,
+          kidsZoneOpen: false,
+        );
     _updateSettings(updated);
-    unawaited(_wakeLock.markCardActive());
+    if (!updated.showsParentZoneHome) {
+      unawaited(_wakeLock.markCardActive());
+    }
+  }
+
+  /// The one "Kids Zone" switch in the Parent Zone. [profileId] is the child
+  /// who is playing (picked there when the family has more than one). On a
+  /// device that opens in the Parent Zone the switch is saved, so the only way
+  /// back is the 3-second hold and the Parent Gate.
+  void _enterKidsZone(String profileId) {
+    final childChanged = profileId != _settings.activeProfile?.id;
+    final fromParentHome = _settings.showsParentZoneHome;
+    if (childChanged && !fromParentHome) {
+      _selectedTopicFilter = null;
+    }
+    if (childChanged || fromParentHome) {
+      _updateSettings(
+        _settings.copyWith(
+          activeProfileId: profileId,
+          kidsZoneOpen:
+              _settings.deviceStartZone == DeviceStartZone.parentZone,
+        ),
+      );
+    }
+    // On a kid device the Parent Zone is a pushed screen: close it.
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 
   /// The episode count a series wraps on: the stated `series_total`, or the
@@ -959,6 +1016,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (navContext == null || _parentGateInProgress) return;
     _parentGateInProgress = true;
     _idleController.pause();
+    var parentZoneStaysOpen = false;
 
     try {
       await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
@@ -981,8 +1039,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         return;
       }
 
-      if (_settings.parentDeviceMode && _previewingKidFeedInParentMode) {
-        setState(() => _previewingKidFeedInParentMode = false);
+      if (_settings.deviceStartZone == DeviceStartZone.parentZone) {
+        // Out of the Kids Zone on a grown-up's device: the Parent Zone is the
+        // home screen again, and the gate that was just passed still counts.
+        parentZoneStaysOpen = true;
+        _updateSettings(
+          _settings.copyWith(kidsZoneOpen: false),
+          rebuildQueue: false,
+        );
         return;
       }
 
@@ -1010,6 +1074,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             entitlementService: _entitlementService,
             parentGateGuard: _parentGateGuard,
             availableTopics: _availableTopics,
+            onEnterKidsZone: _enterKidsZone,
+            recallLedger: _libraryPackManager?.recalls,
           ),
         ),
       );
@@ -1018,7 +1084,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       }
     } finally {
       // Leaving the Parent Zone ends the clearance.
-      _parentGateSession.revoke();
+      if (!parentZoneStaysOpen) {
+        _parentGateSession.revoke();
+      }
       _parentGateInProgress = false;
       if (mounted) {
         _syncIdleMonitor();
@@ -1134,7 +1202,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             );
           }
 
-          if (_settings.parentDeviceMode && !_previewingKidFeedInParentMode) {
+          if (_settings.showsParentZoneHome) {
             return ParentZoneScreen(
               initialSettings: _settings,
               stateStore: _stateStore,
@@ -1154,15 +1222,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               entitlementService: _entitlementService,
               parentGateGuard: _parentGateGuard,
               availableTopics: _availableTopics,
-              isParentDeviceHome: true,
-              onPreviewKidFeed: () {
-                setState(() {
-                  _previewingKidFeedInParentMode = true;
-                  _rebuildFeedQueue();
-                });
-                _syncIdleMonitor();
-                unawaited(_wakeLock.markCardActive());
-              },
+              isDeviceHome: true,
+              onEnterKidsZone: _enterKidsZone,
+              recallLedger: _libraryPackManager?.recalls,
             );
           }
 

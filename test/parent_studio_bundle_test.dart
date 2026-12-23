@@ -206,14 +206,14 @@ void main() {
     });
   });
 
-  test('AppSettings serializes parentDeviceMode cleanly', () {
+  test('AppSettings serializes the device start zone cleanly', () {
     const settings = AppSettings(
       onboardingCompleted: true,
-      parentDeviceMode: true,
+      deviceStartZone: DeviceStartZone.parentZone,
       parentStudioCapMb: 500,
     );
     final restored = AppSettings.fromJson(settings.toJson());
-    expect(restored.parentDeviceMode, isTrue);
+    expect(restored.deviceStartZone, DeviceStartZone.parentZone);
     expect(restored.parentStudioCapMb, 500);
   });
 }

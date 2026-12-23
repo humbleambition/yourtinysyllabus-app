@@ -106,6 +106,11 @@ class OfflineStorageManager {
 
   final Map<String, StoredCardRecord> _bucket1Index = {};
   final Map<String, StoredCardRecord> _bucket2Index = {};
+  final Map<String, StoredCardRecord> _quarantineIndex = {};
+
+  /// Recalled card ids (A-RECALL-1), set by `CardRecallLedger`. A bundle for
+  /// one of these is refused, whoever asks.
+  Set<String> recalledLibraryIds = const {};
 
   Directory get libraryBucketDir =>
       Directory(p.join(rootDir.path, 'library_bank'));
@@ -113,10 +118,17 @@ class OfflineStorageManager {
       Directory(p.join(rootDir.path, 'parent_studio'));
   Directory get _stagingRootDir => Directory(p.join(rootDir.path, '.staging'));
 
+  /// Saved copies of recalled cards. Outside both buckets, so the card server
+  /// never serves them and they count toward no budget.
+  Directory get libraryQuarantineDir =>
+      Directory(p.join(rootDir.path, 'library_quarantine'));
+
   File get _bucket1IndexFile =>
       File(p.join(rootDir.path, 'bucket1_index.json'));
   File get _bucket2IndexFile =>
       File(p.join(rootDir.path, 'bucket2_index.json'));
+  File get _quarantineIndexFile =>
+      File(p.join(rootDir.path, 'quarantine_index.json'));
 
   int get libraryBudgetBytes =>
       libraryBudgetBytesOverride ?? bankDuration.budgetBytes;
@@ -146,6 +158,7 @@ class OfflineStorageManager {
     await _stagingRootDir.create(recursive: true);
     await _loadIndex(_bucket1IndexFile, _bucket1Index);
     await _loadIndex(_bucket2IndexFile, _bucket2Index);
+    await _loadIndex(_quarantineIndexFile, _quarantineIndex);
   }
 
   Future<void> updateQuotas({
@@ -201,6 +214,9 @@ class OfflineStorageManager {
   }) async {
     if (packState != null && packState != 'library') {
       throw FormatException('Unapproved library card state: $packState');
+    }
+    if (recalledLibraryIds.contains(cardId)) {
+      throw const FormatException('Card was recalled');
     }
 
     if (!isAppVersionCompatible(currentAppVersion, minAppVersion)) {
@@ -423,6 +439,72 @@ class OfflineStorageManager {
         await stagingDir.delete(recursive: true);
       }
     }
+  }
+
+  static final RegExp _plainCardId = RegExp(r'^[A-Za-z0-9_-]+$');
+
+  bool hasQuarantinedLibraryCard(String cardId) =>
+      _quarantineIndex.containsKey(cardId);
+
+  /// Moves a recalled card's saved copy out of Bucket 1 into the quarantine
+  /// folder. Nothing is deleted. Returns whether there was a copy to move.
+  Future<bool> quarantineLibraryCard(String cardId) async {
+    // The id names a folder and comes from a downloaded list.
+    if (!_plainCardId.hasMatch(cardId)) return false;
+    final record = _bucket1Index.remove(cardId);
+    final from = Directory(p.join(libraryBucketDir.path, cardId));
+    final hadCopy = await from.exists();
+    if (hadCopy) {
+      await libraryQuarantineDir.create(recursive: true);
+      final to = Directory(p.join(libraryQuarantineDir.path, cardId));
+      if (await to.exists()) {
+        await to.delete(recursive: true);
+      }
+      await from.rename(to.path);
+      final now = DateTime.now();
+      _quarantineIndex[cardId] = record ??
+          StoredCardRecord(
+            cardId: cardId,
+            sizeBytes: 0,
+            installedAt: now,
+            lastViewedAt: now,
+          );
+      await _saveIndex(_quarantineIndexFile, _quarantineIndex);
+    }
+    if (record != null) {
+      await _saveIndex(_bucket1IndexFile, _bucket1Index);
+    }
+    return hadCopy;
+  }
+
+  /// Puts a quarantined copy back into Bucket 1 once its recall is lifted.
+  /// Returns whether the card is in the bank afterwards.
+  Future<bool> releaseLibraryCard(String cardId) async {
+    final record = _quarantineIndex.remove(cardId);
+    if (record == null) return false;
+    await _saveIndex(_quarantineIndexFile, _quarantineIndex);
+    final from = Directory(p.join(libraryQuarantineDir.path, cardId));
+    if (!await from.exists()) return false;
+    final to = Directory(p.join(libraryBucketDir.path, cardId));
+    if (await to.exists()) {
+      await from.delete(recursive: true);
+    } else {
+      await from.rename(to.path);
+      _bucket1Index[cardId] = record;
+      await _saveIndex(_bucket1IndexFile, _bucket1Index);
+    }
+    await _evictBucket1LruIfNeeded();
+    return hasLibraryCard(cardId);
+  }
+
+  /// Deletes a quarantined copy. Only ever called when a grown-up asks.
+  Future<void> deleteQuarantinedLibraryCard(String cardId) async {
+    if (_quarantineIndex.remove(cardId) == null) return;
+    final dir = Directory(p.join(libraryQuarantineDir.path, cardId));
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    await _saveIndex(_quarantineIndexFile, _quarantineIndex);
   }
 
   Future<bool> hasLibraryCard(String cardId) async {

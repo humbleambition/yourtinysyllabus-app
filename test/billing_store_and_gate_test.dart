@@ -849,7 +849,7 @@ void main() {
       expect(_moneyCalls(store), isEmpty);
     });
 
-    testWidgets('Parent Device Mode: plans and Restore still ask the Parent Gate',
+    testWidgets('a device that opens in the Parent Zone: plans and Restore still ask the Parent Gate',
         (tester) async {
       bigScreen(tester);
       final store = FakeStoreBillingAdapter();
@@ -863,12 +863,12 @@ void main() {
           home: ParentZoneScreen(
             initialSettings: const AppSettings(
               onboardingCompleted: true,
-              parentDeviceMode: true,
+              deviceStartZone: DeviceStartZone.parentZone,
             ),
             stateStore: AppStateStore(directory: dir),
             suggestionService: SuggestionService(queueDir: dir),
             onSettingsChanged: (_) {},
-            isParentDeviceHome: true,
+            isDeviceHome: true,
             entitlementService: service,
             parentGateGuard: ParentGateGuard(
               session: ParentGateSession(),

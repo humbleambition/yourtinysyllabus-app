@@ -1,0 +1,156 @@
+import 'package:flutter/material.dart';
+
+import '../../services/library_packs/card_recalls.dart';
+
+/// A strip at the top of the Parent Zone while there is a recall note no
+/// grown-up has opened yet. Parent side only; the kid feed never mentions a
+/// recall, the card is simply gone.
+class RecallNoticeBanner extends StatelessWidget {
+  const RecallNoticeBanner({
+    super.key,
+    required this.unseenCount,
+    required this.onOpen,
+  });
+
+  final int unseenCount;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = unseenCount == 1
+        ? '1 card was recalled and is hidden from the feed.'
+        : '$unseenCount cards were recalled and are hidden from the feed.';
+    return Material(
+      key: const ValueKey('recall-notice-banner'),
+      color: const Color(0xFFFEF3C7),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+        child: Row(
+          children: [
+            const Icon(Icons.report_gmailerrorred_rounded,
+                color: Color(0xFFB45309)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  color: Color(0xFF78350F),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('recall-notice-open-btn'),
+              onPressed: onOpen,
+              child: const Text('See why'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Lists every recalled card that was on this device, with its short note,
+/// and marks the notes as seen. The notes are plain text: nothing in them can
+/// be tapped.
+Future<void> showRecalledCardsDialog(
+  BuildContext context,
+  CardRecallLedger ledger,
+) async {
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _RecalledCardsDialog(ledger: ledger),
+  );
+  await ledger.markNotesSeen();
+}
+
+class _RecalledCardsDialog extends StatefulWidget {
+  const _RecalledCardsDialog({required this.ledger});
+
+  final CardRecallLedger ledger;
+
+  @override
+  State<_RecalledCardsDialog> createState() => _RecalledCardsDialogState();
+}
+
+class _RecalledCardsDialogState extends State<_RecalledCardsDialog> {
+  static String _day(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _removeCopy(String cardId) async {
+    await widget.ledger.removeSavedCopy(cardId);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = widget.ledger.notes;
+    return AlertDialog(
+      key: const ValueKey('recalled-cards-dialog'),
+      title: const Text('Recalled cards'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'We pull a card back only for a serious safety, legal or '
+                'children\'s privacy reason. A recalled card is hidden from '
+                'your child and is not downloaded again.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 12),
+              if (notes.isEmpty)
+                const Text('No card on this device has been recalled.'),
+              for (final note in notes) ...[
+                Text(
+                  note.title,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${note.reasonLabel} · ${_day(note.hiddenAt)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(note.message),
+                if (note.hasSavedCopy) ...[
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Its saved copy is set aside on this device and cannot '
+                    'play.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: ValueKey('recall-remove-copy-${note.cardId}'),
+                      onPressed: () => _removeCopy(note.cardId),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Remove saved copy'),
+                    ),
+                  ),
+                ],
+                const Divider(height: 20),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        FilledButton(
+          key: const ValueKey('recalled-cards-ok-btn'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('OK'),
+        ),
+      ],
+    );
+  }
+}
