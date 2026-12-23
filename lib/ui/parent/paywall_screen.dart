@@ -4,13 +4,16 @@ import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../gate/parent_gate_guard.dart';
 
-/// Locked 2-Tier Paywall screen (Core vs. Family Pro) strictly behind the
-/// Parent Gate. Includes Monthly/Annual toggle, transparent 2026 App Store /
+/// Locked 2-Tier Paywall screen (Core vs. Family Pro), a Parent Zone screen:
+/// it is reached only from inside the Parent Zone, never from the Kids Zone.
+/// Includes Monthly/Annual toggle, transparent 2026 App Store /
 /// Google Play subscription disclosures, offline grace indicator, and Restore
 /// Purchases. Remote Contributor Mode remains 100% Free.
 ///
-/// Buy, Restore and Manage each ask the [parentGateGuard] first; the screen
-/// cannot be built without one. Nothing here opens a link out of the app.
+/// Buy, Restore and Manage each check the [parentGateGuard] first; the screen
+/// cannot be built without one. With the Parent Zone open the check passes
+/// without asking (A-GATE-2); otherwise the Parent Gate comes first. Nothing
+/// here opens a link out of the app.
 class PaywallScreen extends StatefulWidget {
   const PaywallScreen({
     super.key,
@@ -58,8 +61,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
     return null;
   }
 
-  /// Shows the Parent Gate when clearance has run out. Returns `false`, with
-  /// a note on screen, when the grown-up did not pass it.
+  /// Passes at once while the Parent Zone is open. Reached any other way, it
+  /// shows the Parent Gate, and returns `false` with a note on screen when
+  /// the grown-up did not pass it.
   Future<bool> _clearGate() async {
     final cleared = await widget.parentGateGuard.ensureCleared(context);
     if (!cleared && mounted) {

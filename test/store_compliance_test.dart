@@ -229,6 +229,54 @@ void main() {
       }
     });
 
+    test('the Kids Zone holds cards and the topic picker only: no plans, prices or locked "get more" teasers', () {
+      // Everything a child can reach without the gate.
+      const kidZonePaths = [
+        'lib/ui/shell/kid_viewport_shell.dart',
+        'lib/ui/shell/sleepy_idle_overlay.dart',
+        'lib/ui/shell/topic_picker_view.dart',
+        'lib/player/card_feed_view.dart',
+        'lib/player/card_bridge.dart',
+        'lib/player/webview_card_pool.dart',
+        'lib/ui/gate/goodnight_screen.dart',
+      ];
+      final sellingWords = RegExp(
+        r'billing|entitlement|paywall|purchase|subscribe|subscription plan|'
+        r'upgrade|premium|family pro|\bbuy\b|\bprice|free trial|'
+        r'unlock more|get more|more games|more cards|'
+        r'🔒|Icons\.lock\b|Icons\.lock_outline|Icons\.shopping|'
+        r'Icons\.workspace_premium',
+        caseSensitive: false,
+      );
+      for (final path in kidZonePaths) {
+        final content = File(path).readAsStringSync();
+        final hit = sellingWords.firstMatch(content);
+        expect(hit, isNull,
+            reason: '"${hit?.group(0)}" in Kids Zone file $path');
+      }
+
+      // The app root shows exactly these in the Kids Zone, and hands none of
+      // them the billing service or the gate guard.
+      final app = File('lib/app.dart').readAsStringSync();
+      // The last one is the Kids Zone itself, at the end of build(); the
+      // earlier one is the parent's card preview.
+      final kidsZone =
+          app.substring(app.lastIndexOf('body: KidViewportShell('));
+      for (final widgetName in [
+        'GoodnightScreen(',
+        'TopicPickerView(',
+        'CardFeedView(',
+        'SleepyHintVeil(',
+        'TapToWakeOverlay(',
+        'ParentGateHoldCorner(',
+      ]) {
+        expect(kidsZone, contains(widgetName));
+      }
+      expect(kidsZone.contains('_entitlementService'), isFalse);
+      expect(kidsZone.contains('_parentGateGuard'), isFalse);
+      expect(kidsZone.contains('ParentZoneScreen('), isFalse);
+    });
+
     test('billing: only the stores\' own purchase plugin, no links out, no ids sent, and every money path takes the gate', () {
       // The one store SDK is Flutter's own in_app_purchase (StoreKit and Play
       // Billing). Third-party billing or paywall SDKs would send purchase
@@ -337,18 +385,51 @@ void main() {
         expect(storeAt, greaterThan(gateAt), reason: method);
       }
 
-      // The app grants clearance in one place only, after the gate passed,
-      // and takes it back when the Parent Zone closes, when the app is hidden
-      // and when the Kids Zone is opened from a Parent Zone home screen.
+      // Clearance follows the zone on screen and nothing else. The app sets
+      // it in one place: cleared while the Parent Zone is open (the home
+      // screen of a Parent Zone device, or opened through the gate), closed
+      // otherwise. No timer and no other grant.
       final app = File('lib/app.dart').readAsStringSync();
       expect('_parentGateSession.grant()'.allMatches(app).length, 1);
+      expect('_parentGateSession.revoke()'.allMatches(app).length, 1);
+      final sync = app.substring(
+        app.indexOf('void _syncParentZoneClearance()'),
+        app.indexOf('Future<bool> _promptParentGateForPurchase'),
+      );
+      final ifAt =
+          sync.indexOf('if (_parentZoneIsHome || _pushedParentZoneOpen) {');
+      final grantAt = sync.indexOf('_parentGateSession.grant()');
+      final elseAt = sync.indexOf('} else {');
+      final revokeAt = sync.indexOf('_parentGateSession.revoke()');
+      expect(ifAt, greaterThan(0));
+      expect(grantAt, greaterThan(ifAt));
+      expect(elseAt, greaterThan(grantAt));
+      expect(revokeAt, greaterThan(elseAt));
+
+      // "The Parent Zone is the home screen" needs the device to be set that
+      // way with the Kids Zone closed.
+      final home = app.substring(
+        app.indexOf('bool get _parentZoneIsHome'),
+        app.indexOf('void _syncParentZoneClearance()'),
+      );
+      expect(home, contains('_settings.showsParentZoneHome'));
+      expect(home, contains('!_settings.contributorMode'));
+
+      // "Opened through the gate" is set in one place only: after the gate
+      // was passed, right before the Parent Zone is pushed. Every other
+      // mention closes it.
+      expect('_pushedParentZoneOpen = true'.allMatches(app).length, 1);
       final zone =
           app.substring(app.indexOf('Future<void> _openParentGateAndZone'));
-      expect(zone.indexOf('_parentGateSession.grant()'),
+      expect(zone.indexOf('_pushedParentZoneOpen = true'),
           greaterThan(zone.indexOf('if (!passed || !mounted) return;')));
-      expect(zone.indexOf('_parentGateSession.grant()'),
+      expect(zone.indexOf('_pushedParentZoneOpen = true'),
           lessThan(zone.indexOf('ParentZoneScreen(')));
-      expect('_parentGateSession.revoke()'.allMatches(app).length, 3);
+      expect(
+          '_pushedParentZoneOpen = false'.allMatches(app).length,
+          greaterThanOrEqualTo(3),
+          reason: 'declared closed, closed by the Kids Zone switch, and '
+              'closed when the Parent Zone route ends');
       expect('parentGateGuard: _parentGateGuard'.allMatches(app).length, 2);
       expect('ParentZoneScreen('.allMatches(app).length, 2);
 

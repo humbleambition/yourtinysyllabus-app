@@ -159,7 +159,16 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
       setState(() {
         _errorText = 'Not quite — try this one instead.';
         _answerController.clear();
-        _challenge = ParentGateChallenge.generate();
+        // "Try this one instead" must be a different sum: a random draw can
+        // land on the same one again (about 1 time in 90 for a times sum).
+        final previous = _challenge;
+        var next = ParentGateChallenge.generate();
+        while (next.left == previous.left &&
+            next.right == previous.right &&
+            next.operation == previous.operation) {
+          next = ParentGateChallenge.generate();
+        }
+        _challenge = next;
       });
     }
   }

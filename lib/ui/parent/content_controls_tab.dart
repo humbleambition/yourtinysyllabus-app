@@ -26,9 +26,8 @@ class ContentControlsTab extends StatelessWidget {
   final void Function(KidProfile updated) onProfileChanged;
   final Set<String> availableTopics;
 
-  /// Asked to change where this device opens. The Parent Zone puts the Parent
-  /// Gate in front of the move to "Parent Zone"; without a handler the choice
-  /// cannot be changed.
+  /// Asked to change where this device opens. Only the Parent Zone hands in a
+  /// handler; without one the choice cannot be changed.
   final void Function(DeviceStartZone zone)? onDeviceStartZoneChanged;
 
   /// Recalled cards that were on this device (A-RECALL-1).
@@ -263,8 +262,7 @@ class ContentControlsTab extends StatelessWidget {
                 const SizedBox(height: 6),
                 const Text(
                   'Kids Zone: for a device your child uses. It opens on the cards, and everything else needs the 3-second hold and the Parent Gate.\n'
-                  'Parent Zone: only for a grown-up’s own phone. It opens here; tap Kids Zone to hand it to a child, and getting back needs the hold and the Parent Gate. '
-                  'Setting a child’s device to Parent Zone may ask the Parent Gate again.',
+                  'Parent Zone: only for a grown-up’s own phone. It opens here; tap Kids Zone to hand it to a child, and getting back needs the hold and the Parent Gate.',
                   style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
                 ),
               ],

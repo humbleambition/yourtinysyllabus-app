@@ -299,6 +299,44 @@ Retiring a card is done by taking away its `library` state (above); saved copies
 - `base_url` inside `index.json` is information only; the app never follows it.
 - Rules and tests: A-SOURCE-1 to 4 in [guards.md](guards.md).
 
+### 1.8 Test Pack for Device Checks (10 cards)
+
+`dart run tool/make_test_pack.dart` makes a small pack of ten plain test cards (made by the tool itself: nothing from the content repo, no links, no network calls). It writes the same pack folder three times, one per stage, under `build/test_pack/` (not committed):
+
+| Folder | What it holds | What to look for on a phone |
+| --- | --- | --- |
+| `stage-1/test-10/` | All ten cards are `library`. Cards 1 to 3 are one series. | All ten arrive on Wi-Fi and play; the series plays 1, 2, 3 in order. |
+| `stage-2/test-10/` | `test_card_08` is dropped from the pack, `test_card_09` is listed but no longer `library`, `test_card_10` is on the recall list. | A phone that saved 8 and 9 keeps playing them; a newly installed phone never gets them (A-REVOKE-1). Card 10 leaves the feed, and the Parent Zone shows the recall note (A-RECALL-1). |
+| `stage-3/test-10/` | The recall of `test_card_10` is lifted and the card is `library` again. 8 and 9 stay withdrawn. | Card 10 plays again from its saved copy; a new phone downloads it. |
+
+Each card says on screen what should happen to it. The tool runs the publish checks on every stage and writes nothing if one fails. `test/test_pack_maker_test.dart` plays the three stages through the app's real pack manager.
+
+**Where it goes on the VPS.** Beside the live packs, in its own folder, so the live `index.json` never lists it:
+
+- Host folder: `/home/jen/striatum/yourtinysyllabus/packs/test-10/`
+- Public address: `https://yourtinysyllabus.app/packs/test-10/` (index: `.../packs/test-10/index.json`)
+
+Upload one stage at a time, each over the last, from the app repo folder (use your usual SSH name for the VPS in place of `striatum`):
+
+```text
+dart run tool/make_test_pack.dart
+scp -r build/test_pack/stage-1/test-10 striatum:/home/jen/striatum/yourtinysyllabus/packs/
+```
+
+Then the same `scp` line with `stage-2`, and later `stage-3`. Check with `curl -I https://yourtinysyllabus.app/packs/test-10/index.json` (expect `200`). If files are copied by hand instead, copy `index.json` last.
+
+**Pointing a test build at it** (the address is set by the build, 1.7):
+
+```text
+flutter run --dart-define=YTS_PACKS_URL=https://yourtinysyllabus.app/packs/test-10
+```
+
+Notes:
+- The app accepts HTTPS only, so a plain local web server will not do; any public HTTPS folder works. For another address, pass `--base-url` to the tool (it only fills the information-only `base_url` field) and use that address in `YTS_PACKS_URL`.
+- All ten cards have topic `colors`, ages 2 to 8, and all three languages, so every child profile gets them unless Colors is switched off. Ten cards are five minutes, under the smallest offline bank, so all ten download.
+- Never point a release build at the test folder. Delete `packs/test-10/` from the VPS when the check is done.
+- Not yet tried against the VPS (2026-12-23).
+
 ---
 
 ## Pipeline 2: Private Family Cloud Drive Linking & Invited Member Mode
@@ -357,5 +395,5 @@ In **Parent Zone -> Studio -> Family Cloud Sync**:
 ## Compliance Checklist (COPPA & Apple Kids Category)
 
 - Kid-zone screens (`KidViewportShell`, `CardFeedView`, `TopicPickerView`, `GoodnightScreen`, `LocalCardServer`) contain **zero** external `https://` links, **zero** sign-in prompts, **zero** ads, and **zero** analytics/tracking SDKs.
-- All cloud linking, invites, paywalls, and playback settings sit behind `ParentGateScreen` on every device that opens in the Kids Zone, or on the explicit adult-only **Invited Member** setup path. A phone a grown-up set to open in the Parent Zone shows those screens with no gate, purchases excepted (A-GATE-1, A-GATE-2 in [guards.md](guards.md)).
+- All cloud linking, invites, paywalls, and playback settings sit behind `ParentGateScreen` on every device that opens in the Kids Zone, or on the explicit adult-only **Invited Member** setup path. A phone a grown-up set to open in the Parent Zone shows those screens, the plans included, with no gate (A-GATE-1, A-GATE-2 in [guards.md](guards.md)). The Kids Zone holds cards and the optional Topic Picker only.
 - `AndroidManifest.xml` strips `AD_ID` (`tools:node="remove"`), `PrivacyInfo.xcprivacy` declares `NSPrivacyTracking = false` and empty `NSPrivacyCollectedDataTypes`, and `pubspec.yaml` contains zero OAuth tracking or analytics dependencies.

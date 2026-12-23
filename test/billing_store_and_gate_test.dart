@@ -38,29 +38,21 @@ List<String> _moneyCalls(FakeStoreBillingAdapter store) => store.calls
 
 void main() {
   group('ParentGateSession', () {
-    test('is closed until granted, runs out after its time, and can be revoked',
+    test('is closed until the Parent Zone opens, stays cleared while it is open, and closes with it',
         () {
-      var now = DateTime(2026, 12, 1, 9);
-      final session = ParentGateSession(clock: () => now);
+      final session = ParentGateSession();
       expect(session.isCleared, isFalse);
 
       session.grant();
       expect(session.isCleared, isTrue);
-
-      now = now.add(const Duration(minutes: 9, seconds: 59));
-      expect(session.isCleared, isTrue);
-      now = now.add(const Duration(seconds: 1));
-      expect(session.isCleared, isFalse);
-
+      // No timer: nothing inside the Parent Zone asks the gate a second time.
       session.grant();
       expect(session.isCleared, isTrue);
+
       session.revoke();
       expect(session.isCleared, isFalse);
-
-      // A clock that jumps backwards never counts as cleared.
-      session.grant();
-      now = now.subtract(const Duration(hours: 1));
-      expect(session.isCleared, isFalse);
+      // A new one always starts closed (a fresh start of the app).
+      expect(ParentGateSession().isCleared, isFalse);
     });
   });
 
@@ -85,7 +77,7 @@ void main() {
       now = DateTime(2026, 12, 1, 12);
       store = FakeStoreBillingAdapter(clock: () => now);
       service = buildService();
-      gate = ParentGateSession(clock: () => now)..grant();
+      gate = ParentGateSession()..grant();
     });
 
     tearDown(() async {
@@ -523,7 +515,7 @@ void main() {
     group('Parent Gate in front of the store', () {
       test('buy, restore and manage are refused without clearance, and the store is never reached',
           () async {
-        final closed = ParentGateSession(clock: () => now);
+        final closed = ParentGateSession();
 
         final buy = await service.purchase(_pkg(_proAnnual), gate: closed);
         final restore = await service.restore(gate: closed);
@@ -538,14 +530,17 @@ void main() {
         expect(service.effectiveTier(), SubscriptionTier.free);
       });
 
-      test('clearance that has run out or was revoked blocks again', () async {
-        now = now.add(const Duration(minutes: 11));
+      test('time alone never ends clearance; closing the Parent Zone does',
+          () async {
+        // Long after the Parent Zone opened, with it still open.
+        now = now.add(const Duration(hours: 3));
         expect(
-          (await service.purchase(_pkg(_coreMonthly), gate: gate)).status,
-          BillingOutcomeStatus.gateRequired,
+          (await service.manageSubscription(gate: gate)).status,
+          isNot(BillingOutcomeStatus.gateRequired),
         );
+        store.calls.clear();
 
-        gate.grant();
+        // The Kids Zone opened: clearance was taken back.
         gate.revoke();
         expect(
           (await service.restore(gate: gate)).status,
@@ -849,7 +844,56 @@ void main() {
       expect(_moneyCalls(store), isEmpty);
     });
 
-    testWidgets('a device that opens in the Parent Zone: plans and Restore still ask the Parent Gate',
+    testWidgets('inside the Parent Zone, plans and Restore open with no second gate',
+        (tester) async {
+      bigScreen(tester);
+      final store = FakeStoreBillingAdapter();
+      final service = await serviceFor(tester, store);
+      final dir = await tempDirFor(tester);
+
+      var prompts = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParentZoneScreen(
+            initialSettings: const AppSettings(
+              onboardingCompleted: true,
+              deviceStartZone: DeviceStartZone.parentZone,
+            ),
+            stateStore: AppStateStore(directory: dir),
+            suggestionService: SuggestionService(queueDir: dir),
+            onSettingsChanged: (_) {},
+            isDeviceHome: true,
+            entitlementService: service,
+            // Cleared, as the app keeps it for as long as the Parent Zone
+            // is open.
+            parentGateGuard: ParentGateGuard(
+              session: ParentGateSession()..grant(),
+              prompt: (_) async {
+                prompts++;
+                return false;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Suggest'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('about-restore-purchases-tile')),
+      );
+      await settle(tester, () => store.calls.contains('restore'));
+      await tester.pumpAndSettle();
+      expect(prompts, 0);
+
+      await tester.tap(find.byKey(const ValueKey('about-manage-plan-tile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallScreen), findsOneWidget);
+      expect(prompts, 0);
+    });
+
+    testWidgets('reached with the Parent Zone not open (no clearance): the Parent Gate comes first, and a failed gate reaches no store',
         (tester) async {
       bigScreen(tester);
       final store = FakeStoreBillingAdapter();

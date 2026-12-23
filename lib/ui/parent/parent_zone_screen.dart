@@ -28,9 +28,10 @@ import 'suggest_and_about_tab.dart';
 /// Parent Gate. On a device set to open in the Parent Zone
 /// ([DeviceStartZone.parentZone]) it is the home screen. The gate stands at
 /// the way in from the Kids Zone, not inside: Studio, Family Cloud, uploads,
-/// sharing and backups open freely here (A-GATE-1). Two things still ask for
-/// a cleared gate session: money (A-GATE-2), and setting a kid device to open
-/// in the Parent Zone.
+/// sharing, backups, plans and Restore all open freely here (A-GATE-1).
+/// Money and the start-zone switch still check that the Parent Zone really is
+/// open ([ParentGateGuard], A-GATE-2); in here that check passes without
+/// asking anything.
 class ParentZoneScreen extends StatefulWidget {
   const ParentZoneScreen({
     super.key,
@@ -186,8 +187,8 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   Future<void> _changeStartZone(DeviceStartZone zone) async {
     if (zone == _settings.deviceStartZone) return;
     if (zone == DeviceStartZone.parentZone) {
-      // Kids Zone to Parent Zone, for good: the one move the gate is for.
-      // Right after the gate this passes without asking again.
+      // Only from inside the Parent Zone: there the check passes without
+      // asking again. Reached any other way, the gate comes first.
       final guard = widget.parentGateGuard;
       if (guard == null) return;
       if (!await guard.ensureCleared(context) || !mounted) return;

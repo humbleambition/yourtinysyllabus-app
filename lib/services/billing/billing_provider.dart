@@ -6,7 +6,7 @@ import 'store_billing_adapter.dart';
 
 /// Pluggable billing backend used by the entitlement service.
 /// Strictly zero PII, zero advertising or device IDs, and only invoked
-/// behind the Parent Gate.
+/// from the Parent Zone, never from the Kids Zone.
 ///
 /// [purchasePackage] and [restorePurchases] throw a [BillingException] when a
 /// request does not end in a plan (cancelled, pending, store unreachable).

@@ -35,6 +35,7 @@ import 'package:your_tiny_syllabus/studio/studio_media_services.dart';
 import 'package:your_tiny_syllabus/ui/gate/parent_gate_guard.dart';
 import 'package:your_tiny_syllabus/ui/parent/family_cloud_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
+import 'package:your_tiny_syllabus/ui/parent/paywall_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/suggest_and_about_tab.dart';
 import 'package:your_tiny_syllabus/ui/shell/topic_picker_view.dart';
 import 'package:your_tiny_syllabus/ui/studio/join_contributor_screen.dart';
@@ -226,6 +227,7 @@ void main() {
       Directory dir, {
       AppSettings? seed,
       String? deepLink,
+      FakeStoreBillingAdapter? billing,
     }) async {
       final store = AppStateStore(directory: dir);
       if (seed != null) {
@@ -237,8 +239,8 @@ void main() {
         wakeLockController: SmartWakeLockController(adapter: _NoWakeLock()),
         offlineStorageManager:
             OfflineStorageManager(rootDir: Directory('${dir.path}/b')),
-        billingProvider:
-            StoreBillingProvider(adapter: FakeStoreBillingAdapter()),
+        billingProvider: StoreBillingProvider(
+            adapter: billing ?? FakeStoreBillingAdapter()),
         familyCloudProviderFactory: (_) => InMemoryFamilyCloudProvider(),
         connectivityChecker: _Wifi(),
         initialDeepLink: deepLink,
@@ -325,6 +327,106 @@ void main() {
         find.byType(ParentZoneScreen).evaluate().isEmpty;
 
     final kidsZoneButton = find.byKey(const ValueKey('parent-zone-kids-zone-btn'));
+    final planTile = find.byKey(const ValueKey('about-manage-plan-tile'));
+    final restoreTile =
+        find.byKey(const ValueKey('about-restore-purchases-tile'));
+
+    /// The app leaves the screen and comes back, as when a grown-up answers a
+    /// message or picks a photo.
+    Future<void> awayAndBack(WidgetTester tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(milliseconds: 100));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    /// Plans, then Restore, from the Parent Zone that is showing. Neither may
+    /// show the Parent Gate.
+    Future<void> plansAndRestoreAskNoGate(
+      WidgetTester tester,
+      FakeStoreBillingAdapter billing,
+    ) async {
+      await tester.tap(find.text('Suggest'));
+      await _settle(tester, () => planTile.evaluate().isNotEmpty);
+      await tester.ensureVisible(planTile);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(planTile);
+      await _settle(
+          tester, () => find.byType(PaywallScreen).evaluate().isNotEmpty);
+      expect(find.text('Ask a grown-up!'), findsNothing);
+
+      Navigator.of(tester.element(find.byType(PaywallScreen))).pop();
+      await _settle(
+          tester, () => find.byType(PaywallScreen).evaluate().isEmpty);
+
+      expect(billing.calls, isNot(contains('restore')));
+      await tester.ensureVisible(restoreTile);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(restoreTile);
+      await _settle(tester, () => billing.calls.contains('restore'));
+      expect(find.text('Ask a grown-up!'), findsNothing);
+    }
+
+    testWidgets(
+        'the start zone picks the first screen, and a Parent Zone start shows no gate: plans and Restore open at once, also after the app was away',
+        (tester) async {
+      final dir = await _tempDir(tester);
+      final billing = FakeStoreBillingAdapter();
+      await pumpApp(tester, dir,
+          seed: settings(DeviceStartZone.parentZone), billing: billing);
+      expect(find.byType(ParentZoneScreen), findsOneWidget);
+      expect(find.byType(TopicPickerView), findsNothing);
+      expect(find.text('Ask a grown-up!'), findsNothing);
+
+      await awayAndBack(tester);
+      expect(find.byType(ParentZoneScreen), findsOneWidget);
+      expect(find.text('Ask a grown-up!'), findsNothing);
+      await plansAndRestoreAskNoGate(tester, billing);
+      await closeApp(tester);
+
+      // The same family, with the device set to open in the Kids Zone.
+      final kidDir = await _tempDir(tester);
+      await pumpApp(tester, kidDir, seed: settings(DeviceStartZone.kidsZone));
+      expect(inKidsZone(), isTrue);
+      expect(find.text('Ask a grown-up!'), findsNothing);
+      await closeApp(tester);
+    });
+
+    testWidgets(
+        'a kid device: one gate on the way in, then plans and Restore ask nothing more, also after the app was away; back in the Kids Zone the gate stands again',
+        (tester) async {
+      final dir = await _tempDir(tester);
+      final billing = FakeStoreBillingAdapter();
+      await pumpApp(tester, dir,
+          seed: settings(DeviceStartZone.kidsZone, twoKids: false),
+          billing: billing);
+      expect(inKidsZone(), isTrue);
+      // The Kids Zone shows cards and topics, and nothing to buy.
+      expect(planTile, findsNothing);
+      expect(restoreTile, findsNothing);
+      expect(find.byType(PaywallScreen), findsNothing);
+
+      await holdCorner(tester);
+      await answerGate(tester);
+      await _settle(
+          tester, () => find.byType(ParentZoneScreen).evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+
+      await awayAndBack(tester);
+      expect(find.byType(ParentZoneScreen), findsOneWidget);
+      await plansAndRestoreAskNoGate(tester, billing);
+
+      // Back to the Kids Zone: the parent side is closed again, and the only
+      // way in is the hold and the gate.
+      await tester.tap(kidsZoneButton);
+      await _settle(tester, inKidsZone);
+      expect(planTile, findsNothing);
+      await holdCorner(tester);
+      expect(find.byType(ParentZoneScreen), findsNothing);
+      await dismissGate(tester);
+      expect(inKidsZone(), isTrue);
+      await closeApp(tester);
+    });
 
     testWidgets(
         'a Parent Zone device: the switch asks which child, and the only way back is the hold and the gate, also after a restart',
@@ -483,12 +585,12 @@ void main() {
       await closeApp(tester);
     });
 
-    testWidgets('a kid device: setting it to open in the Parent Zone asks the Parent Gate once clearance has run out',
+    testWidgets('setting a kid device to open in the Parent Zone: no question inside the Parent Zone, and the Parent Gate first when reached any other way',
         (tester) async {
       final dir = await _tempDir(tester);
-      var allow = false;
       var prompts = 0;
       AppSettings? applied;
+      final session = ParentGateSession();
       await tester.pumpWidget(
         MaterialApp(
           home: ParentZoneScreen(
@@ -496,12 +598,13 @@ void main() {
             stateStore: AppStateStore(directory: dir),
             suggestionService: SuggestionService(queueDir: dir),
             onSettingsChanged: (s) => applied = s,
-            // Not cleared: as if the grown-up passed the gate long ago.
+            // Not cleared: as if the switch were reached with the Parent
+            // Zone not open. The app never does this; the guard still holds.
             parentGateGuard: ParentGateGuard(
-              session: ParentGateSession(),
+              session: session,
               prompt: (_) async {
                 prompts++;
-                return allow;
+                return false; // the gate is not passed
               },
             ),
           ),
@@ -521,10 +624,12 @@ void main() {
       expect(prompts, 1);
       expect(applied, isNull);
 
-      allow = true;
+      // The Parent Zone is open (the app keeps the session cleared for as
+      // long as it shows): the switch works with no question.
+      session.grant();
       await tester.tap(toParent);
       await tester.pumpAndSettle();
-      expect(prompts, 2);
+      expect(prompts, 1);
       expect(applied!.deviceStartZone, DeviceStartZone.parentZone);
     });
 

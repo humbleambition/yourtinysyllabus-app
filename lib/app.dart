@@ -107,9 +107,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   bool _parentGateInProgress = false;
   bool _purchaseGateInProgress = false;
 
-  /// Proof that a grown-up just passed the Parent Gate. Money checks it on
-  /// every device (A-GATE-2), and so does setting a kid device to open in the
-  /// Parent Zone. Nothing else inside the Parent Zone asks again (A-GATE-1).
+  /// The Parent Zone was opened through the gate on a kid device and is still
+  /// showing on top of the Kids Zone.
+  bool _pushedParentZoneOpen = false;
+
+  /// Proof that the Parent Zone is open: cleared for as long as it shows,
+  /// closed whenever the Kids Zone shows (see [_syncParentZoneClearance]).
+  /// Money refuses to run without it (A-GATE-2), so nothing inside the Parent
+  /// Zone asks the gate again and the Kids Zone can never reach a store.
   final ParentGateSession _parentGateSession = ParentGateSession();
   late final ParentGateGuard _parentGateGuard = ParentGateGuard(
     session: _parentGateSession,
@@ -234,6 +239,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _rebuildFeedQueue();
 
     setState(() => _ready = true);
+    // A device that opens in the Parent Zone starts there with no gate.
+    _syncParentZoneClearance();
     _syncIdleMonitor();
     if (widget.initialDeepLink != null &&
         widget.initialDeepLink!.trim().isNotEmpty &&
@@ -498,12 +505,32 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     return result;
   }
 
-  /// Parent Gate shown in front of a money action when clearance has run out
-  /// or was never given (a device that opens in the Parent Zone shows that
-  /// zone with no gate).
+  /// The Parent Zone is this device's home screen and is the screen showing
+  /// (same order as the screen choice in [build]).
+  bool get _parentZoneIsHome =>
+      _ready &&
+      !_settings.contributorMode &&
+      _settings.onboardingCompleted &&
+      _settings.activeProfile != null &&
+      _settings.showsParentZoneHome;
+
+  /// Keeps the clearance in step with the screen: cleared while the Parent
+  /// Zone is open (as the home screen, or opened through the gate), closed
+  /// otherwise. Called after every change of zone.
+  void _syncParentZoneClearance() {
+    if (_parentZoneIsHome || _pushedParentZoneOpen) {
+      _parentGateSession.grant();
+    } else {
+      _parentGateSession.revoke();
+    }
+  }
+
+  /// Safety net only: the Parent Gate shown in front of a money action that
+  /// was somehow reached without the Parent Zone being open. Inside the
+  /// Parent Zone clearance is always there, so this never shows.
   Future<bool> _promptParentGateForPurchase(BuildContext context) async {
     // Its own flag: the Parent Zone keeps _parentGateInProgress set for as
-    // long as it is open, and clearance can run out while a grown-up is in it.
+    // long as it is open.
     if (_purchaseGateInProgress) return false;
     _purchaseGateInProgress = true;
     try {
@@ -796,8 +823,6 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     final leavesParentHome =
         _settings.showsParentZoneHome && !updated.showsParentZoneHome;
     if (leavesParentHome) {
-      // The parent side is closed, so its clearance ends here.
-      _parentGateSession.revoke();
       _goodnightTimer.resetSession();
     }
     // At once, so a download pass that is still running stops too.
@@ -818,6 +843,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         _rebuildFeedQueue();
       }
     });
+    // The parent side opened or closed with this change: clearance follows.
+    _syncParentZoneClearance();
     if (rebuildQueue) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _feedController?.jumpToStart();
@@ -876,7 +903,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         ),
       );
     }
-    // On a kid device the Parent Zone is a pushed screen: close it.
+    // On a kid device the Parent Zone is a pushed screen: close it, and its
+    // clearance with it.
+    _pushedParentZoneOpen = false;
+    _syncParentZoneClearance();
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 
@@ -1018,7 +1048,6 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (navContext == null || _parentGateInProgress) return;
     _parentGateInProgress = true;
     _idleController.pause();
-    var parentZoneStaysOpen = false;
 
     try {
       await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
@@ -1029,7 +1058,6 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         voicePlayer: _voicePlayer,
       );
       if (!passed || !mounted) return;
-      _parentGateSession.grant();
 
       if (resumeFromGoodnight) {
         setState(() {
@@ -1043,8 +1071,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
 
       if (_settings.deviceStartZone == DeviceStartZone.parentZone) {
         // Out of the Kids Zone on a grown-up's device: the Parent Zone is the
-        // home screen again, and the gate that was just passed still counts.
-        parentZoneStaysOpen = true;
+        // home screen again, which clears the session (_updateSettings).
         _updateSettings(
           _settings.copyWith(kidsZoneOpen: false),
           rebuildQueue: false,
@@ -1055,6 +1082,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       final parentContext = _navigatorKey.currentContext;
       if (parentContext == null || !parentContext.mounted) return;
 
+      // Kids Zone to Parent Zone, through the gate: the parent side is open.
+      _pushedParentZoneOpen = true;
+      _syncParentZoneClearance();
       await Navigator.of(parentContext).push<void>(
         MaterialPageRoute(
           builder: (_) => ParentZoneScreen(
@@ -1085,10 +1115,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         unawaited(_wakeLock.markCardActive());
       }
     } finally {
-      // Leaving the Parent Zone ends the clearance.
-      if (!parentZoneStaysOpen) {
-        _parentGateSession.revoke();
-      }
+      // Leaving the Parent Zone ends the clearance, unless the device was just
+      // set to open in the Parent Zone and still shows it.
+      _pushedParentZoneOpen = false;
+      _syncParentZoneClearance();
       _parentGateInProgress = false;
       if (mounted) {
         _syncIdleMonitor();
@@ -1120,11 +1150,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
-      // The store's own purchase sheet only makes the app inactive; clearance
-      // ends when the app really leaves the screen.
-      if (state != AppLifecycleState.inactive) {
-        _parentGateSession.revoke();
-      }
+      // Clearance is not touched here: it follows the zone on screen, so a
+      // Parent Zone left open is still open after the app comes back, and
+      // the Kids Zone is still gated (A-GATE-1).
       _idleController.pause();
       unawaited(_wakeLock.onAppBackgrounded());
       unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());

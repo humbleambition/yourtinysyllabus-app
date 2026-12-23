@@ -14,7 +14,8 @@ import 'store_billing_adapter.dart';
 /// period so offline devices keep working smoothly.
 ///
 /// Buying, restoring and managing a subscription each need a cleared
-/// [ParentGateSession]; without one the store is never contacted. Each of
+/// [ParentGateSession], which is cleared only while the Parent Zone is open;
+/// without one the store is never contacted. Each of
 /// those requests ends in a [BillingOutcome] and never throws at the screen.
 class EntitlementService {
   EntitlementService({
