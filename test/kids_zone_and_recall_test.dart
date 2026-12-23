@@ -38,7 +38,6 @@ import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/suggest_and_about_tab.dart';
 import 'package:your_tiny_syllabus/ui/shell/topic_picker_view.dart';
 import 'package:your_tiny_syllabus/ui/studio/join_contributor_screen.dart';
-import 'package:your_tiny_syllabus/ui/studio/parent_studio_tab.dart';
 
 class _NoWakeLock implements WakeLockAdapter {
   @override
@@ -410,7 +409,7 @@ void main() {
       await closeApp(tester);
     });
 
-    testWidgets('a Parent Zone device: Family Cloud (invites and account) opens only after the Parent Gate',
+    testWidgets('a Parent Zone device: Family Cloud opens with no Parent Gate',
         (tester) async {
       final dir = await _tempDir(tester);
       await pumpApp(tester, dir, seed: settings(DeviceStartZone.parentZone));
@@ -418,27 +417,37 @@ void main() {
       await _settle(tester, () => tile.evaluate().isNotEmpty);
 
       await tester.tap(tile);
-      await gateShown(tester);
-      expect(find.byType(FamilyCloudScreen), findsNothing);
-      await dismissGate(tester);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(FamilyCloudScreen), findsNothing);
-
-      await tester.tap(tile);
-      await gateShown(tester);
-      await answerGate(tester);
       await _settle(
           tester, () => find.byType(FamilyCloudScreen).evaluate().isNotEmpty);
+      expect(find.text('Ask a grown-up!'), findsNothing);
       await closeApp(tester);
     });
 
-    testWidgets('a Parent Zone device: an invite link meets the Parent Gate first',
+    testWidgets('a Parent Zone device: an invite link opens with no gate while the Parent Zone is showing',
         (tester) async {
       final dir = await _tempDir(tester);
       await pumpApp(
         tester,
         dir,
         seed: settings(DeviceStartZone.parentZone),
+        deepLink: const FamilyInvitePayload(
+          endpointUrl: 'https://cloud.example.com/dav/yts/',
+          familyName: 'Family',
+        ).encode(),
+      );
+      await _settle(tester,
+          () => find.byType(JoinContributorScreen).evaluate().isNotEmpty);
+      expect(find.text('Ask a grown-up!'), findsNothing);
+      await closeApp(tester);
+    });
+
+    testWidgets('a Parent Zone device with the Kids Zone open: an invite link meets the Parent Gate first',
+        (tester) async {
+      final dir = await _tempDir(tester);
+      await pumpApp(
+        tester,
+        dir,
+        seed: settings(DeviceStartZone.parentZone).copyWith(kidsZoneOpen: true),
         deepLink: const FamilyInvitePayload(
           endpointUrl: 'https://cloud.example.com/dav/yts/',
           familyName: 'Family',
@@ -452,7 +461,7 @@ void main() {
       await closeApp(tester);
     });
 
-    testWidgets('changing where the device opens asks the Parent Gate',
+    testWidgets('a Parent Zone device: setting it to open in the Kids Zone needs no gate',
         (tester) async {
       final dir = await _tempDir(tester);
       await pumpApp(tester, dir, seed: settings(DeviceStartZone.parentZone));
@@ -466,68 +475,91 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       await tester.tap(toKids);
-      await gateShown(tester);
-      await dismissGate(tester);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(ParentZoneScreen), findsOneWidget);
-      expect(
-          (await tester.runAsync(AppStateStore(directory: dir).load))!
-              .deviceStartZone,
-          DeviceStartZone.parentZone);
-
-      await tester.tap(toKids);
-      await gateShown(tester);
-      await answerGate(tester);
       await _settle(tester, inKidsZone);
+      expect(find.text('Ask a grown-up!'), findsNothing);
       final disk = await saved(
           tester, dir, (s) => s.deviceStartZone == DeviceStartZone.kidsZone);
       expect(disk.kidsZoneOpen, isFalse);
       await closeApp(tester);
     });
 
-    testWidgets('a backup opens only after the Parent Gate and keeps this device\'s zone',
+    testWidgets('a kid device: setting it to open in the Parent Zone asks the Parent Gate once clearance has run out',
         (tester) async {
       final dir = await _tempDir(tester);
       var allow = false;
+      var prompts = 0;
       AppSettings? applied;
-      Future<void> pump(ParentGateGuard? guard) => tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: SuggestAndAboutTab(
-                  key: UniqueKey(),
-                  settings: AppSettings(
-                    onboardingCompleted: true,
-                    profiles: [kidA],
-                  ),
-                  stateStore: AppStateStore(directory: dir),
-                  suggestionService: SuggestionService(queueDir: dir),
-                  onSettingsChanged: (s) => applied = s,
-                  parentGateGuard: guard,
-                ),
-              ),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParentZoneScreen(
+            initialSettings: settings(DeviceStartZone.kidsZone),
+            stateStore: AppStateStore(directory: dir),
+            suggestionService: SuggestionService(queueDir: dir),
+            onSettingsChanged: (s) => applied = s,
+            // Not cleared: as if the grown-up passed the gate long ago.
+            parentGateGuard: ParentGateGuard(
+              session: ParentGateSession(),
+              prompt: (_) async {
+                prompts++;
+                return allow;
+              },
             ),
-          );
-      final tile = find.text('Export / Import Local Backup');
-      const title = 'Local Backup (Export / Import)';
+          ),
+        ),
+      );
+      await tester.tap(find.text('Controls'));
+      final toParent = find.descendant(
+        of: find.byKey(const ValueKey('device-start-zone')),
+        matching: find.text('Parent Zone'),
+      );
+      await _settle(tester, () => toParent.evaluate().isNotEmpty);
+      await tester.ensureVisible(toParent);
+      await tester.pump(const Duration(milliseconds: 300));
 
-      // No guard: closed.
-      await pump(null);
-      await tester.tap(tile);
+      await tester.tap(toParent);
       await tester.pumpAndSettle();
-      expect(find.text(title), findsNothing);
-
-      await pump(ParentGateGuard(
-        session: ParentGateSession(),
-        prompt: (_) async => allow,
-      ));
-      await tester.tap(tile);
-      await tester.pumpAndSettle();
-      expect(find.text(title), findsNothing);
+      expect(prompts, 1);
+      expect(applied, isNull);
 
       allow = true;
-      await tester.tap(tile);
+      await tester.tap(toParent);
       await tester.pumpAndSettle();
-      expect(find.text(title), findsOneWidget);
+      expect(prompts, 2);
+      expect(applied!.deviceStartZone, DeviceStartZone.parentZone);
+    });
+
+    testWidgets('a backup opens with no gate and keeps this device\'s zone',
+        (tester) async {
+      final dir = await _tempDir(tester);
+      var prompts = 0;
+      AppSettings? applied;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SuggestAndAboutTab(
+              settings: AppSettings(
+                onboardingCompleted: true,
+                profiles: [kidA],
+              ),
+              stateStore: AppStateStore(directory: dir),
+              suggestionService: SuggestionService(queueDir: dir),
+              onSettingsChanged: (s) => applied = s,
+              // Not cleared, and never asked.
+              parentGateGuard: ParentGateGuard(
+                session: ParentGateSession(),
+                prompt: (_) async {
+                  prompts++;
+                  return false;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Export / Import Local Backup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local Backup (Export / Import)'), findsOneWidget);
+      expect(prompts, 0);
 
       await tester.enterText(
         find.byType(TextField).last,
@@ -543,7 +575,7 @@ void main() {
       expect(applied!.deviceStartZone, DeviceStartZone.kidsZone);
     });
 
-    testWidgets('sharing a card out of the app waits for the grown-up check',
+    testWidgets('inside the Parent Zone, sharing a card and Family Cloud never ask the gate, even with clearance run out',
         (tester) async {
       final dir = await _tempDir(tester);
       final storage = OfflineStorageManager(rootDir: Directory('${dir.path}/b'));
@@ -563,18 +595,22 @@ void main() {
         );
       });
       final share = _FakeShare();
-      var allow = false;
-      var asked = 0;
+      var prompts = 0;
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: ParentStudioTab(
-              settings: AppSettings(onboardingCompleted: true, profiles: [kidA]),
-              repository: repo,
-              shareService: share,
-              confirmGrownUp: () async {
-                asked++;
-                return allow;
+          home: ParentZoneScreen(
+            initialSettings: settings(DeviceStartZone.kidsZone),
+            stateStore: AppStateStore(directory: dir),
+            suggestionService: SuggestionService(queueDir: dir),
+            onSettingsChanged: (_) {},
+            studioRepository: repo,
+            shareService: share,
+            familyCloudProviderFactory: (_) => InMemoryFamilyCloudProvider(),
+            parentGateGuard: ParentGateGuard(
+              session: ParentGateSession(),
+              prompt: (_) async {
+                prompts++;
+                return false;
               },
             ),
           ),
@@ -584,17 +620,16 @@ void main() {
       await _settle(tester, () => export.evaluate().isNotEmpty);
       await tester.ensureVisible(export);
       await tester.pump(const Duration(milliseconds: 300));
-
-      await tester.tap(export);
-      await _settle(tester, () => asked == 1);
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)));
-      expect(share.sharedCardId, isNull);
-
-      allow = true;
       await tester.tap(export);
       await _settle(tester, () => share.sharedCardId == 'mine');
-      expect(asked, 2);
+
+      final tile = find.byKey(const ValueKey('studio-family-cloud-tile'));
+      await tester.ensureVisible(tile);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(tile);
+      await _settle(
+          tester, () => find.byType(FamilyCloudScreen).evaluate().isNotEmpty);
+      expect(prompts, 0);
     });
   });
 

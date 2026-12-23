@@ -107,9 +107,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   bool _parentGateInProgress = false;
   bool _purchaseGateInProgress = false;
 
-  /// Proof that a grown-up just passed the Parent Gate. Money, Family Cloud,
-  /// backups, sharing out and the device's start zone all check it, also on a
-  /// device that opens in the Parent Zone.
+  /// Proof that a grown-up just passed the Parent Gate. Money checks it on
+  /// every device (A-GATE-2), and so does setting a kid device to open in the
+  /// Parent Zone. Nothing else inside the Parent Zone asks again (A-GATE-1).
   final ParentGateSession _parentGateSession = ParentGateSession();
   late final ParentGateGuard _parentGateGuard = ParentGateGuard(
     session: _parentGateSession,
@@ -241,11 +241,13 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _handledInitialDeepLink = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        // Once a child profile exists an invite changes the family set-up,
-        // so it meets the Parent Gate on every device, whichever zone it
-        // opens in.
-        final needsParentGate =
-            _settings.onboardingCompleted && !_settings.contributorMode;
+        // An invite opens a parent-side screen. While the Kids Zone is
+        // showing, that is a move from the Kids Zone to the parent side, so
+        // it meets the Parent Gate first. A device already showing the Parent
+        // Zone opens it straight away (A-GATE-1).
+        final needsParentGate = _settings.onboardingCompleted &&
+            !_settings.contributorMode &&
+            !_settings.showsParentZoneHome;
         if (needsParentGate) {
           unawaited(_openProtectedDeepLinkJoin(widget.initialDeepLink!));
         } else {
@@ -496,9 +498,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     return result;
   }
 
-  /// Parent Gate shown in front of a guarded action when clearance has run
-  /// out or was never given (a device that opens in the Parent Zone shows it
-  /// with no gate).
+  /// Parent Gate shown in front of a money action when clearance has run out
+  /// or was never given (a device that opens in the Parent Zone shows that
+  /// zone with no gate).
   Future<bool> _promptParentGateForPurchase(BuildContext context) async {
     // Its own flag: the Parent Zone keeps _parentGateInProgress set for as
     // long as it is open, and clearance can run out while a grown-up is in it.

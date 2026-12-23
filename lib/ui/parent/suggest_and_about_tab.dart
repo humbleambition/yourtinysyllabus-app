@@ -73,11 +73,8 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
   }
 
   Future<void> _showExportImportDialog() async {
-    // A backup holds the children's names and birthdays, and importing one
-    // replaces the family set-up, the cloud account included.
-    final guard = widget.parentGateGuard;
-    if (guard == null) return;
-    if (!await guard.ensureCleared(context) || !mounted) return;
+    // No gate of its own: this tab only exists inside the Parent Zone
+    // (A-GATE-1).
     final exported = widget.stateStore.exportBackupJson(widget.settings);
 
     await showDialog<void>(

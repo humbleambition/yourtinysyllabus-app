@@ -26,10 +26,11 @@ import 'suggest_and_about_tab.dart';
 
 /// Parent Zone host screen. On a kid device it is reachable only after the
 /// Parent Gate. On a device set to open in the Parent Zone
-/// ([DeviceStartZone.parentZone]) it is the home screen, and the Parent Gate
-/// still stands in front of money, Family Cloud (invites and account),
-/// backups, sharing a card out of the app and the start zone itself
-/// (A-GATE-1).
+/// ([DeviceStartZone.parentZone]) it is the home screen. The gate stands at
+/// the way in from the Kids Zone, not inside: Studio, Family Cloud, uploads,
+/// sharing and backups open freely here (A-GATE-1). Two things still ask for
+/// a cleared gate session: money (A-GATE-2), and setting a kid device to open
+/// in the Parent Zone.
 class ParentZoneScreen extends StatefulWidget {
   const ParentZoneScreen({
     super.key,
@@ -87,9 +88,9 @@ class ParentZoneScreen extends StatefulWidget {
   final VoidCallback? onOpenContributorJoin;
   final EntitlementService? entitlementService;
 
-  /// Stands in front of the paywall, Restore, subscription management,
-  /// Family Cloud, backups, sharing out and the start zone. Without it those
-  /// entry points stay closed, also where this screen opens with no gate.
+  /// Stands in front of the paywall, Restore and subscription management,
+  /// and in front of setting a kid device to open in the Parent Zone. Without
+  /// it those entry points stay closed.
   final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
   final Set<String> availableTopics;
@@ -141,13 +142,6 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     );
   }
 
-  /// Fresh proof of a grown-up; closed when there is no guard to ask.
-  Future<bool> _grownUpConfirmed() async {
-    final guard = widget.parentGateGuard;
-    if (guard == null) return false;
-    return guard.ensureCleared(context);
-  }
-
   Future<void> _switchToKidsZone() async {
     final enter = widget.onEnterKidsZone;
     final profiles = _settings.profiles;
@@ -191,7 +185,13 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
 
   Future<void> _changeStartZone(DeviceStartZone zone) async {
     if (zone == _settings.deviceStartZone) return;
-    if (!await _grownUpConfirmed() || !mounted) return;
+    if (zone == DeviceStartZone.parentZone) {
+      // Kids Zone to Parent Zone, for good: the one move the gate is for.
+      // Right after the gate this passes without asking again.
+      final guard = widget.parentGateGuard;
+      if (guard == null) return;
+      if (!await guard.ensureCleared(context) || !mounted) return;
+    }
     _applySettings(
       _settings.copyWith(deviceStartZone: zone, kidsZoneOpen: false),
     );
@@ -205,8 +205,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   }
 
   Future<void> _openFamilyCloud() async {
-    // Invites and the cloud account live here.
-    if (!await _grownUpConfirmed() || !mounted) return;
+    // No gate of its own: being in the Parent Zone is enough (A-GATE-1).
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => FamilyCloudScreen(
@@ -315,7 +314,6 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
                 onPreviewCard: widget.onPreviewStudioCard,
                 onOpenStudioEditor: widget.onOpenStudioEditor,
                 onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),
-                confirmGrownUp: _grownUpConfirmed,
                 onSyncFamilyCloud: widget.onSyncFamilyCloud == null
                     ? null
                     : () async {

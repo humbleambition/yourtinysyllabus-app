@@ -8,7 +8,7 @@ enum StartOnMode {
 }
 
 /// Which zone this device opens in. Chosen per device, kept on the device, and
-/// changed only behind the Parent Gate.
+/// changed only from inside the Parent Zone.
 enum DeviceStartZone {
   /// A shared or kid device: opens in the Kids Zone (Card Reel or Topic
   /// Picker); everything else needs the 3-second hold and the Parent Gate.

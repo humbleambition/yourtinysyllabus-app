@@ -280,7 +280,7 @@ Retiring a card is done by taking away its `library` state (above); saved copies
 - Add the card to `recalls` in `index.json` **and** take away its `library` state in the same export. `dart run tool/level_counts.dart <packs root>` refuses a list with an unknown reason, a missing or long note, a link in the note, a missing date, or a recalled card still listed as `library`.
 - On each phone, at its next sync: the card leaves the feed, is never downloaded again, and its saved copy is moved to a quarantine folder (not deleted). The parent sees a short note in the Parent Zone and can remove the saved copy there. The child sees nothing.
 - Keep the entry in the list. A phone that has applied a recall keeps it even if the entry later disappears or the list breaks; the only way to end a recall is to republish the entry with `"lifted": true`.
-- A recall reaches a phone only when it next syncs: on Wi-Fi (or mobile data, if the parent allowed it), with downloads switched on, from this pack source. A phone that stays offline is not reached.
+- A recall reaches a phone only when it next syncs: on Wi-Fi (or mobile data, if the parent allowed it), with downloads switched on, from this pack source. A phone that stays offline is not reached. There is no separate mobile-data path for the recall check (decided 2026-12-23).
 - To recall a whole series, list every episode.
 - Rules and tests: A-RECALL-1 in [guards.md](guards.md).
 
@@ -357,5 +357,5 @@ In **Parent Zone -> Studio -> Family Cloud Sync**:
 ## Compliance Checklist (COPPA & Apple Kids Category)
 
 - Kid-zone screens (`KidViewportShell`, `CardFeedView`, `TopicPickerView`, `GoodnightScreen`, `LocalCardServer`) contain **zero** external `https://` links, **zero** sign-in prompts, **zero** ads, and **zero** analytics/tracking SDKs.
-- All cloud linking, invites, paywalls, and playback settings sit strictly behind `ParentGateScreen` or the explicit adult-only **Invited Member** setup path.
+- All cloud linking, invites, paywalls, and playback settings sit behind `ParentGateScreen` on every device that opens in the Kids Zone, or on the explicit adult-only **Invited Member** setup path. A phone a grown-up set to open in the Parent Zone shows those screens with no gate, purchases excepted (A-GATE-1, A-GATE-2 in [guards.md](guards.md)).
 - `AndroidManifest.xml` strips `AD_ID` (`tools:node="remove"`), `PrivacyInfo.xcprivacy` declares `NSPrivacyTracking = false` and empty `NSPrivacyCollectedDataTypes`, and `pubspec.yaml` contains zero OAuth tracking or analytics dependencies.
