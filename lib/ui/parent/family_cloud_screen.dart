@@ -204,7 +204,9 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
             'Enable Family Cloud and link a folder or provider first.';
         _statusIsError = true;
       } else if (result.skippedDueToOffline) {
-        _statusMessage = 'Waiting for Wi-Fi connection to sync.';
+        _statusMessage = _wifiOnly
+            ? 'Waiting for Wi-Fi connection to sync. Saved cards keep playing.'
+            : 'No internet connection. Saved cards keep playing.';
         _statusIsError = false;
       } else if (result.hasErrors) {
         _statusMessage =

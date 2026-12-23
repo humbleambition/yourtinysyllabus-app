@@ -45,6 +45,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
   bool _loading = true;
   bool _syncing = false;
   String? _statusBanner;
+  bool _waitingForWifi = false;
 
   @override
   void initState() {
@@ -79,23 +80,30 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
     });
   }
 
-  Future<void> _retryPendingUploads() async {
+  /// Mobile data is used only when the sender taps "Send with mobile data".
+  Future<void> _retryPendingUploads({bool useMobileData = false}) async {
     setState(() => _syncing = true);
     final res = await widget.syncService.syncNow(
-      forceCellular: true,
+      forceCellular: useMobileData,
       uploadLocalCards: true,
     );
     await _loadSentCards();
     if (!mounted) return;
     setState(() {
       _syncing = false;
-      _statusBanner = res.uploadedIds.isNotEmpty
+      _waitingForWifi = res.skippedDueToOffline && !useMobileData;
+      _statusBanner = _waitingForWifi
+          ? _waitingForWifiText
+          : res.uploadedIds.isNotEmpty
           ? 'Sent ${res.uploadedIds.length} card(s) to ${widget.settings.familyCloudConfig.familyName}!'
           : (res.hasErrors
-              ? 'Still offline — queued cards will send on Wi-Fi.'
+              ? 'Could not reach the family folder. Your cards are saved; tap Retry later.'
               : 'All cards are up to date in Family Cloud.');
     });
   }
+
+  static const _waitingForWifiText =
+      'Saved on this phone. Tap Retry when you are on Wi-Fi, or send it now with mobile data.';
 
   Future<void> _addAndSendCard() async {
     final choice = await showModalBottomSheet<
@@ -190,13 +198,18 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
 
     setState(() => _syncing = true);
     final uploaded = await widget.syncService.publishLocalCard(saved.id);
+    final waitingForWifi =
+        !uploaded && !await widget.syncService.canUseNetwork();
     await _loadSentCards();
     if (!mounted) return;
     setState(() {
       _syncing = false;
+      _waitingForWifi = waitingForWifi;
       _statusBanner = uploaded
           ? 'Sent "${saved.title.isEmpty ? 'Family Card' : saved.title}" straight to ${widget.settings.familyCloudConfig.familyName}!'
-          : 'Saved locally & queued — will upload automatically on Wi-Fi.';
+          : waitingForWifi
+              ? _waitingForWifiText
+              : 'Saved on this phone, not sent yet. Tap Retry to try again.';
     });
   }
 
@@ -361,6 +374,15 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                 ),
               ),
             ),
+            if (_waitingForWifi)
+              TextButton.icon(
+                key: const ValueKey('contributor-use-mobile-data-btn'),
+                onPressed: _syncing
+                    ? null
+                    : () => _retryPendingUploads(useMobileData: true),
+                icon: const Icon(Icons.signal_cellular_alt_rounded, size: 18),
+                label: const Text('Send with mobile data'),
+              ),
           ],
           const SizedBox(height: 20),
           const Text(

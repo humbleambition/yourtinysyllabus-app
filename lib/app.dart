@@ -360,8 +360,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         provider: provider,
         repository: repo,
         stateDir: Directory(p.join(storage.rootDir.path, 'family_sync')),
-        connectivityChecker: widget.connectivityChecker ??
-            const DefaultNetworkConnectivityChecker(),
+        connectivityChecker: widget.connectivityChecker ?? DeviceWifiChecker(),
         wifiOnly: cfg.wifiOnly,
       );
       _activeCloudEndpointKey = key;
@@ -396,6 +395,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     final cfg = _settings.familyCloudConfig;
     final autoApprove =
         _settings.familyPlaybackSettings.autoApproveFamilyUploads;
+
+    // Before anything touches the network, the roster below included.
+    if (!await sync.canUseNetwork()) {
+      return FamilySyncResult(
+        skippedDueToOffline: true,
+        syncedAt: DateTime.now(),
+      );
+    }
 
     // Publish lightweight kid roster so remote contributors see up-to-date kids.
     if (!_settings.contributorMode && _settings.profiles.isNotEmpty) {
@@ -436,8 +443,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           stateDir: Directory(
             p.join(storage.rootDir.path, 'family_sync_${folder.profileId}'),
           ),
-          connectivityChecker: widget.connectivityChecker ??
-              const DefaultNetworkConnectivityChecker(),
+          connectivityChecker:
+              widget.connectivityChecker ?? DeviceWifiChecker(),
           wifiOnly: cfg.wifiOnly,
         );
         final res = await () async {

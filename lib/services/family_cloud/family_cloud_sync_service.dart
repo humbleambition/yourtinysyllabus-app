@@ -10,6 +10,15 @@ import '../../studio/ytscard_bundler.dart';
 import 'family_cloud_models.dart';
 import 'family_cloud_provider.dart';
 
+/// Thrown when a single-card transfer is refused because the family allows
+/// Wi-Fi only and the device is not on Wi-Fi. Nothing was sent or fetched.
+class WifiRequiredException implements Exception {
+  const WifiRequiredException();
+
+  @override
+  String toString() => 'Family Cloud is waiting for Wi-Fi';
+}
+
 /// Cross-platform Family Cloud Sync Engine (iOS + Android, Zero Gatekeeping).
 ///
 /// - **Equal publishing rights**: Any connected parent or remote family
@@ -22,6 +31,8 @@ import 'family_cloud_provider.dart';
 ///   respects `recipient_profile_ids` for the active child device.
 /// - **Resilient offline queue**: Failed uploads are queued in
 ///   `pendingUploadIds` and automatically retried on the next Wi-Fi sync.
+/// - **Wi-Fi only by default**: every transfer asks [canUseNetwork] first. Off
+///   Wi-Fi nothing is sent or fetched; uploads wait in the queue.
 class FamilyCloudSyncService {
   FamilyCloudSyncService({
     required this.provider,
@@ -50,6 +61,15 @@ class FamilyCloudSyncService {
 
   bool isCardSyncedToCloud(String cardId) => _syncedCards.containsKey(cardId);
 
+  /// Whether a transfer may run now: on Wi-Fi, or when a parent switched
+  /// "Sync on Wi-Fi Only" off, or for one pass with [forceCellular].
+  Future<bool> canUseNetwork({bool forceCellular = false}) async =>
+      !wifiOnly || forceCellular || await connectivityChecker.isOnWifi();
+
+  Future<void> _requireNetwork() async {
+    if (!await canUseNetwork()) throw const WifiRequiredException();
+  }
+
   Future<void> initialize() async {
     if (_initialized) return;
     await stateDir.create(recursive: true);
@@ -58,12 +78,13 @@ class FamilyCloudSyncService {
   }
 
   /// Publishes a local Bucket 2 card to the shared Family Cloud folder.
-  /// If offline or the upload fails, queues [cardId] for automatic retry on the
+  /// If off Wi-Fi, offline or the upload fails, queues [cardId] for automatic retry on the
   /// next Wi-Fi sync.
   Future<bool> publishLocalCard(String cardId, {DateTime? now}) async {
     await initialize();
     final timestamp = now ?? DateTime.now();
     try {
+      await _requireNetwork();
       final zipBytes = await repository.exportYtsCardBytes(cardId);
       final etag = await provider.uploadCard(cardId: cardId, zipBytes: zipBytes);
       _syncedCards[cardId] = SyncedCardMeta(
@@ -92,6 +113,7 @@ class FamilyCloudSyncService {
   }) async {
     await initialize();
     final unpacked = YtsCardBundler.unpackFromZipBytes(zipBytes);
+    await _requireNetwork();
     final etag = await provider.uploadCard(
       cardId: unpacked.manifest.id,
       zipBytes: zipBytes,
@@ -127,6 +149,7 @@ class FamilyCloudSyncService {
     DateTime? now,
   }) async {
     await initialize();
+    await _requireNetwork();
     final zipBytes = await provider.downloadCard(cardId);
     final manifest = await repository.importYtsCardBytes(zipBytes, now: now);
     final existing = _syncedCards[cardId];
@@ -197,14 +220,8 @@ class FamilyCloudSyncService {
     await initialize();
     final timestamp = now ?? DateTime.now();
 
-    if (wifiOnly && !forceCellular) {
-      final onWifi = await connectivityChecker.isOnWifi();
-      if (!onWifi) {
-        return FamilySyncResult(
-          skippedDueToOffline: true,
-          syncedAt: timestamp,
-        );
-      }
+    if (!await canUseNetwork(forceCellular: forceCellular)) {
+      return FamilySyncResult(skippedDueToOffline: true, syncedAt: timestamp);
     }
 
     final uploadedIds = <String>[];

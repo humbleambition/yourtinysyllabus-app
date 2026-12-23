@@ -257,6 +257,7 @@ Security & privacy guarantees enforced by Caddy 2:
 - **Off Wi-Fi (Offline or Cellular with Mobile Data Disabled by Default):**
   - `AppSettings.allowCellularLibraryDownloads` defaults to `false`.
   - When not on Wi-Fi (and cellular downloads are off), `LibraryPackManager` makes **zero network calls** and `CardFeedView` smoothly cycles through locally cached Bucket 1 cards (plus Bucket 2 and bundled fallback cards).
+- **A card sent back after release** (state no longer `library`, or gone from the pack) is not downloaded again, but phones that already saved it keep playing it: A-REVOKE-1 in [guards.md](guards.md).
 
 ---
 
@@ -313,6 +314,7 @@ In **Parent Zone -> Studio -> Family Cloud Sync**:
 
 ### 2.4 Child-Device Pull & Playback Cadence Settings (Behind Parent Gate)
 
+- Off Wi-Fi (unless a parent switched **Sync on Wi-Fi Only** off) the app makes no Family Cloud sync call at all and queued uploads wait: A-CLOUD-1 in [guards.md](guards.md).
 - On Wi-Fi (bootstrap, app resume, and manual Sync Now), the child device polls each linked per-child cloud folder and pulls new `.ytscard` clips incrementally (by ETag) into Bucket 2 (`parent_studio`), scoped to that child (`recipientProfileIds`).
 - Parents configure three playback controls in **Parent Zone -> Studio -> Family Cloud Sync** (`FamilyPlaybackSettings`):
   1. **Delivery timing:**

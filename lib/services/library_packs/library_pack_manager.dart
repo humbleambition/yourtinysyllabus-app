@@ -28,6 +28,9 @@ import 'library_pack_source.dart';
 /// - **Configurable source** ([source]): bundled/local only, or a remote
 ///   manifest with an optional CDN for the ZIPs. A refused address, a missing
 ///   or an invalid manifest installs nothing and leaves the bank as it was.
+/// - **Revocation is not deletion** (A-REVOKE-1): a card that loses `library`
+///   in a later manifest is never downloaded again, but a copy already in the
+///   bank stays and keeps playing until normal space clean-up removes it.
 class LibraryPackManager {
   LibraryPackManager({
     required this.storage,

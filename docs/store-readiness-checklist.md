@@ -58,3 +58,24 @@ The app talks to the App Store and Google Play directly through Flutter's own `i
 5. Test on real devices before release (cannot be done on Windows): buy, cancel the sheet, Ask to Buy / slow payment (pending), restore on a second device, move Core → Family Pro, refund, and seven days offline. Use a sandbox Apple ID and a Play licence tester.
 6. A plan bought on iPhone does not unlock an Android device (and the other way round): each store only knows its own purchases, and the app has no accounts.
 7. `ios/Runner/PrivacyInfo.xcprivacy` is registered in `ios/Runner.xcodeproj/project.pbxproj` (`Runner` **Copy Bundle Resources** phase) — verify in Xcode before archiving.
+
+---
+
+## 5. Open Blockers Before Submission (reviewed 2026-12-23 from the code; no device was used)
+
+**In this repo**
+1. **Android release signing**: `android/app/build.gradle.kts` still signs release builds with the debug key. Google Play refuses that; it needs an upload key kept outside the repo.
+2. **App icon**: the Android launcher icon is still the Flutter logo, and the iOS icon set has not changed since the project was created. Both stores need the real icon.
+3. **Privacy policy**: the app shows a summary only. Both stores ask for a public web address of the full policy; none is recorded in this repo.
+
+**In the store accounts (Jen)**
+4. App records, the four subscription products (section 4), the Data Safety and privacy label answers, age ratings and target audience, screenshots and review notes.
+5. Xcode on a Mac: signing team, the In-App Purchase capability, the check that the privacy file is in the build, and an archive.
+
+**On real devices (none of this has been done)**
+6. Library packs and Family Cloud on Wi-Fi, mobile data and airplane mode, with both parent switches. Automated tests use a stand-in for the phone's answer.
+7. The purchase tests in section 4, step 5.
+
+**Decisions (Jen)**
+8. Parent Device Mode opens Studio and Family Cloud with no Parent Gate (only money actions ask). Keep it, or gate the whole Parent Zone there too?
+9. A saved card that loses `library` keeps playing (A-REVOKE-1), so a card pulled for a serious reason cannot be recalled from phones. Is a separate "recall" list wanted?

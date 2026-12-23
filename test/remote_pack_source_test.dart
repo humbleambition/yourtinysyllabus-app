@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:your_tiny_syllabus/engine/presentation_engine.dart';
 import 'package:your_tiny_syllabus/models/app_settings.dart';
 import 'package:your_tiny_syllabus/models/kid_profile.dart';
 import 'package:your_tiny_syllabus/services/family_cloud/family_cloud_provider.dart';
@@ -440,6 +441,80 @@ void main() {
         hosts.files['$_vps/p1/manifest.json'] = goodManifest;
         expect((await sync()).hasErrors, isFalse);
       }
+    });
+
+    test('a card that loses "library" later is not deleted: it keeps playing here and is never downloaded again (A-REVOKE-1)',
+        () async {
+      Map<String, dynamic> ep(int i, [Map<String, dynamic> extra = const {}]) =>
+          _card('ep$i', {
+            'series_id': 's',
+            'series_index': i,
+            'series_total': 2,
+            ...extra,
+          });
+      final all = {'a', 'b', 'c', 'ep1', 'ep2'};
+      Set<String> feed() => {
+            for (final p in PresentationEngine().buildQueue(
+              profile: kid,
+              catalog: manager.cachedLibraryCards,
+              count: 30,
+              pendingLadderRungs: manager.shippedLadderRungsFor(kid),
+            ))
+              p.card.id,
+          };
+      Future<void> expectAllStillPlay(String why) async {
+        expect(banked(), all, reason: why);
+        expect(feed(), all, reason: why);
+        for (final id in all) {
+          expect(
+              await File('${storage.libraryBucketDir.path}/$id/index.html')
+                  .exists(),
+              isTrue,
+              reason: '$why $id');
+        }
+      }
+
+      seed(_vps, [_card('a'), _card('b'), _card('c'), ep(1), ep(2)]);
+      expect((await sync()).downloadedCardIds.toSet(), all);
+
+      // One card sent back (with new files), one with its state gone, one
+      // dropped from the pack, one episode of a series sent back.
+      final revoked = [
+        _card('a', {'state': 'returned_1', 'sha256': 'new'}),
+        _card('b', {'state': null}),
+        ep(1),
+        ep(2, {'state': 'returned_1'}),
+      ];
+      seed(_vps, revoked);
+      hosts.requests.clear();
+      final report = await sync();
+      expect(report.downloadedCardIds, isEmpty);
+      expect(report.rejectedUnapprovedIds.toSet(), {'a', 'b', 'ep2'});
+      expect(hosts.requests.where((u) => u.endsWith('.zip')), isEmpty);
+      await expectAllStillPlay('after the revoking sync');
+
+      storage = OfflineStorageManager(rootDir: Directory('${tmp.path}/b'));
+      await storage.initialize();
+      manager = newManager();
+      await sync();
+      await expectAllStillPlay('after a restart and another sync');
+
+      hosts.files['$_vps/index.json'] = {'schema_version': 1, 'packs': []};
+      await sync();
+      await expectAllStillPlay('after the whole pack is withdrawn');
+
+      // A phone that never had them does not get them.
+      seed(_vps, revoked);
+      storage = OfflineStorageManager(rootDir: Directory('${tmp.path}/new'));
+      await storage.initialize();
+      manager = LibraryPackManager(
+        storage: storage,
+        httpClient: hosts,
+        stateDir: Directory('${tmp.path}/new_state'),
+        connectivityChecker: wifi,
+        source: const LibraryPackSourceConfig(manifestUrl: _vps),
+      );
+      expect((await sync()).downloadedCardIds, ['ep1']);
     });
 
     test('single-card ZIP import checks state, ages and series_total', () async {

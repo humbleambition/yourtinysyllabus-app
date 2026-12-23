@@ -96,6 +96,7 @@ class YtsCardBundler {
   /// Enforces:
   /// - Strict Zip Slip path traversal protection (blocks `..`, absolute paths,
   ///   Windows drive letters, and backslashes escaping root).
+  /// - A card id of letters, digits, `_` and `-` only (it names a folder).
   /// - Required `manifest.json` with valid `id` and `media_file`.
   /// - Required `index.html` and presence of the referenced `media_file`.
   static UnpackedYtsCard unpackFromZipBytes(List<int> zipBytes) {
@@ -134,6 +135,10 @@ class YtsCardBundler {
     final manifest = ParentStudioCardManifest.fromJson(decoded);
     if (manifest.id.trim().isEmpty) {
       throw const FormatException('manifest.json missing card id');
+    }
+    // The id becomes a folder name, so it may never carry a path.
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(manifest.id)) {
+      throw const FormatException('manifest.json has an unsafe card id');
     }
     if (manifest.mediaFile.trim().isEmpty) {
       throw const FormatException('manifest.json missing media_file');
