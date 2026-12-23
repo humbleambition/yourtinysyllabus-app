@@ -82,7 +82,7 @@ The app talks to the App Store and Google Play directly through Flutter's own `i
 10. Decided 2026-12-23: the recall check stays on Wi-Fi only (mobile data only where the parent already allowed library downloads on it). No separate mobile-data path.
 11. Decided 2026-12-23: sharing a card out and the backup dialog open freely inside the Parent Zone (see 8).
 12. Decided 2026-12-23: purchases, Restore and managing a subscription live in the Parent Zone with no extra gate once a grown-up is in it. The gate is the way in from the Kids Zone; a phone a grown-up set to open in the Parent Zone starts there with no gate. Money still cannot be reached from the Kids Zone (A-GATE-2). Built; not yet tried on a device. Risk to watch at review: both stores expect purchases in a kids app to sit behind a parental gate. Here they sit in a parent area behind the gate on every device a child uses; on a Parent Zone phone the only barrier left is the store's own purchase confirmation. The review notes say this plainly.
-13. Done 2026-12-23: review notes written ([store-review-notes.md](store-review-notes.md)): adults choose the start zone at set-up, Kids Zone to Parent Zone is gated, and the Kids Zone has no locked "buy more" teasers.
+13. Done 2026-12-23: review notes written ([store-review-notes.md](store-review-notes.md)): any device can switch zones (there is no parent-only kind of phone; the start zone only sets where the app opens), the Parent Gate guards Kids Zone to Parent Zone, and in the Kids Zone a child can only play: nothing to buy, no Restore, no account or outside actions. Reworded that way the same day.
 
 ---
 
