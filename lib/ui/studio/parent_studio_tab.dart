@@ -11,9 +11,10 @@ import 'recipient_selector.dart';
 import 'video_studio_screen.dart';
 
 /// Parent Studio ("Made by You") Hub inside Parent Zone.
-/// Shows Bucket 2 storage usage, a big "+ Add Photo / Video" CTA, and a grid of
+/// Shows the "+ Add Photo / Video" CTA, pending parent reviews, and a grid of
 /// existing Parent Studio cards with Preview, Edit Recipients, Export `.ytscard`,
-/// and Delete actions.
+/// and Delete actions. Storage meters, Family Cloud Sync, and Invite Contributors
+/// live under the Controls tab.
 class ParentStudioTab extends StatefulWidget {
   const ParentStudioTab({
     super.key,
@@ -22,11 +23,11 @@ class ParentStudioTab extends StatefulWidget {
     this.mediaPicker,
     this.shareService,
     this.voiceRecorder,
+    this.voicePlayer,
+    this.audioMixer,
     this.onCardsChanged,
     this.onPreviewCard,
     this.onOpenStudioEditor,
-    this.onOpenFamilyCloud,
-    this.onSyncFamilyCloud,
   });
 
   final AppSettings settings;
@@ -34,6 +35,8 @@ class ParentStudioTab extends StatefulWidget {
   final StudioMediaPicker? mediaPicker;
   final StudioCardShareService? shareService;
   final StudioVoiceRecorder? voiceRecorder;
+  final StudioVoicePlayer? voicePlayer;
+  final StudioAudioMixer? audioMixer;
   final VoidCallback? onCardsChanged;
   final void Function(ParentStudioCardManifest card)? onPreviewCard;
   final Future<ParentStudioCardManifest?> Function(
@@ -42,8 +45,6 @@ class ParentStudioTab extends StatefulWidget {
     PickedStudioMedia media,
     Map<String, List<int>> extraAudioFiles,
   )? onOpenStudioEditor;
-  final VoidCallback? onOpenFamilyCloud;
-  final Future<void> Function()? onSyncFamilyCloud;
 
   @override
   State<ParentStudioTab> createState() => _ParentStudioTabState();
@@ -73,11 +74,6 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
     });
   }
 
-  String _formatMb(int bytes) {
-    final mb = bytes / (1024 * 1024);
-    return mb < 0.1 && bytes > 0 ? '<0.1' : mb.toStringAsFixed(1);
-  }
-
   String _recipientSummary(ParentStudioCardManifest card) {
     if (card.isForAllKids) return 'All Kids';
     final names = <String>[];
@@ -91,7 +87,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
   }
 
   Future<void> _showAddMediaChooser() async {
-    final choice = await showModalBottomSheet<({StudioCardType type, ImageSource source})>(
+    final choice =
+        await showModalBottomSheet<({StudioCardType type, ImageSource source})>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -110,7 +107,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                 key: const ValueKey('pick-photo-gallery'),
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFE0E7FF),
-                  child: Icon(Icons.photo_library_rounded, color: Color(0xFF4F46E5)),
+                  child: Icon(Icons.photo_library_rounded,
+                      color: Color(0xFF4F46E5)),
                 ),
                 title: const Text('Photo from Library'),
                 subtitle: const Text('Quick Save or open Photo Studio'),
@@ -122,7 +120,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                 key: const ValueKey('pick-video-gallery'),
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFFEF3C7),
-                  child: Icon(Icons.video_library_rounded, color: Color(0xFFD97706)),
+                  child: Icon(Icons.video_library_rounded,
+                      color: Color(0xFFD97706)),
                 ),
                 title: const Text('Video from Library'),
                 subtitle: const Text('Quick Save or open Video Studio'),
@@ -134,7 +133,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                 key: const ValueKey('pick-photo-camera'),
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFDCFCE7),
-                  child: Icon(Icons.camera_alt_rounded, color: Color(0xFF15803D)),
+                  child:
+                      Icon(Icons.camera_alt_rounded, color: Color(0xFF15803D)),
                 ),
                 title: const Text('Take a Photo'),
                 onTap: () => Navigator.of(ctx).pop(
@@ -145,7 +145,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                 key: const ValueKey('pick-video-camera'),
                 leading: const CircleAvatar(
                   backgroundColor: Color(0xFFFCE7F3),
-                  child: Icon(Icons.videocam_rounded, color: Color(0xFFBE185D)),
+                  child:
+                      Icon(Icons.videocam_rounded, color: Color(0xFFBE185D)),
                 ),
                 title: const Text('Record a Video'),
                 onTap: () => Navigator.of(ctx).pop(
@@ -172,6 +173,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
           profiles: widget.settings.profiles,
           repository: widget.repository,
           voiceRecorder: widget.voiceRecorder,
+          voicePlayer: widget.voicePlayer,
           onCustomize: widget.onOpenStudioEditor ?? _defaultOpenStudioEditor,
         ),
       ),
@@ -207,6 +209,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
             repository: widget.repository,
             initialExtraAudio: extraAudioFiles,
             voiceRecorder: widget.voiceRecorder,
+            voicePlayer: widget.voicePlayer,
           ),
         ),
       );
@@ -219,6 +222,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
             media: media,
             repository: widget.repository,
             initialExtraAudio: extraAudioFiles,
+            audioMixer: widget.audioMixer,
           ),
         ),
       );
@@ -294,7 +298,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
     await widget.repository.updateCardMetadata(
       card.copyWith(
         approvalStatus: status,
-        playedCount: status == FamilyCardApprovalStatus.approved ? 0 : card.playedCount,
+        playedCount:
+            status == FamilyCardApprovalStatus.approved ? 0 : card.playedCount,
       ),
     );
     await _reloadCards();
@@ -315,7 +320,9 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete'),
           ),
@@ -331,10 +338,6 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
 
   @override
   Widget build(BuildContext context) {
-    final usedMb = _formatMb(widget.repository.usedBytes);
-    final capMb = (widget.repository.capBytes / (1024 * 1024)).round();
-    final usage = widget.repository.usageFraction;
-    final nearCap = usage >= 0.85;
     final pendingCards = _cards
         .where((c) => c.approvalStatus == FamilyCardApprovalStatus.pendingReview)
         .toList();
@@ -345,96 +348,6 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Bucket 2 Storage Meter
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Made by You Storage (Bucket 2)',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      '$usedMb MB / $capMb MB',
-                      key: const ValueKey('bucket2-storage-meter-text'),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: nearCap
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFF4F46E5),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: usage,
-                    minHeight: 8,
-                    color: nearCap
-                        ? const Color(0xFFDC2626)
-                        : const Color(0xFF4F46E5),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  widget.settings.familyCloudConfig.isConfigured &&
-                          widget.settings.autoOffloadBucket2
-                      ? 'Auto-Offload enabled: oldest cloud-backed cards offload automatically when near cap. Bucket 1 is isolated.'
-                      : '100% on-device. Isolated from your Library Offline Bank (Bucket 1).',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (widget.onOpenFamilyCloud != null) ...[
-          const SizedBox(height: 10),
-          Card(
-            color: const Color(0xFFEEF2FF),
-            child: ListTile(
-              key: const ValueKey('studio-family-cloud-tile'),
-              leading: Icon(
-                widget.settings.familyCloudConfig.isConfigured
-                    ? Icons.cloud_done_rounded
-                    : Icons.cloud_outlined,
-                color: const Color(0xFF4F46E5),
-              ),
-              title: Text(
-                widget.settings.familyCloudConfig.isConfigured
-                    ? 'Family Cloud: ${widget.settings.familyCloudConfig.familyName}'
-                    : 'Family Cloud Sync & Invite Grandparents',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                widget.settings.familyCloudConfig.isConfigured
-                    ? 'Connected · Equal publishing across iOS & Android'
-                    : 'Bring Your Own Cloud (WebDAV) · Free Contributor Mode',
-                style: const TextStyle(fontSize: 12),
-              ),
-              trailing: widget.settings.familyCloudConfig.isConfigured &&
-                      widget.onSyncFamilyCloud != null
-                  ? IconButton(
-                      icon: const Icon(Icons.sync_rounded),
-                      tooltip: 'Sync Now',
-                      onPressed: () async {
-                        await widget.onSyncFamilyCloud!();
-                        await _reloadCards();
-                      },
-                    )
-                  : const Icon(Icons.chevron_right_rounded),
-              onTap: widget.onOpenFamilyCloud,
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-
         // Big + Add Photo / Video button
         FilledButton.icon(
           key: const ValueKey('studio-add-media-btn'),
@@ -633,7 +546,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                                 ),
                               ),
                             )
-                          else if (card.peekabooEnabled || card.hotspots.isNotEmpty)
+                          else if (card.peekabooEnabled ||
+                              card.hotspots.isNotEmpty)
                             Positioned(
                               top: 8,
                               right: 8,
@@ -692,7 +606,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.play_circle_outline, size: 20),
+                            icon:
+                                const Icon(Icons.play_circle_outline, size: 20),
                             tooltip: 'Preview',
                             onPressed: widget.onPreviewCard == null
                                 ? null
@@ -704,7 +619,8 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                             onPressed: () => _editRecipients(card),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.ios_share_rounded, size: 20),
+                            icon:
+                                const Icon(Icons.ios_share_rounded, size: 20),
                             tooltip: 'Export .ytscard',
                             onPressed: () => _exportCard(card),
                           ),

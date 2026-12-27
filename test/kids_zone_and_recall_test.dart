@@ -33,10 +33,10 @@ import 'package:your_tiny_syllabus/storage/offline_storage_manager.dart';
 import 'package:your_tiny_syllabus/storage/parent_studio_repository.dart';
 import 'package:your_tiny_syllabus/studio/studio_media_services.dart';
 import 'package:your_tiny_syllabus/ui/gate/parent_gate_guard.dart';
+import 'package:your_tiny_syllabus/ui/parent/content_controls_tab.dart';
 import 'package:your_tiny_syllabus/ui/parent/family_cloud_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/paywall_screen.dart';
-import 'package:your_tiny_syllabus/ui/parent/suggest_and_about_tab.dart';
 import 'package:your_tiny_syllabus/ui/shell/topic_picker_view.dart';
 import 'package:your_tiny_syllabus/ui/studio/join_contributor_screen.dart';
 
@@ -346,9 +346,20 @@ void main() {
       WidgetTester tester,
       FakeStoreBillingAdapter billing,
     ) async {
-      await tester.tap(find.text('Suggest'));
-      await _settle(tester, () => planTile.evaluate().isNotEmpty);
-      await tester.ensureVisible(planTile);
+      await tester.tap(find.text('Controls'));
+      await _settle(
+        tester,
+        () => find.byType(ContentControlsTab).evaluate().isNotEmpty,
+      );
+      final controlsScroll = find.descendant(
+        of: find.byType(ContentControlsTab),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        planTile,
+        350,
+        scrollable: controlsScroll,
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(planTile);
       await _settle(
@@ -360,7 +371,11 @@ void main() {
           tester, () => find.byType(PaywallScreen).evaluate().isEmpty);
 
       expect(billing.calls, isNot(contains('restore')));
-      await tester.ensureVisible(restoreTile);
+      await tester.scrollUntilVisible(
+        restoreTile,
+        250,
+        scrollable: controlsScroll,
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(restoreTile);
       await _settle(tester, () => billing.calls.contains('restore'));
@@ -515,8 +530,20 @@ void main() {
         (tester) async {
       final dir = await _tempDir(tester);
       await pumpApp(tester, dir, seed: settings(DeviceStartZone.parentZone));
-      final tile = find.byKey(const ValueKey('studio-family-cloud-tile'));
-      await _settle(tester, () => tile.evaluate().isNotEmpty);
+      await tester.tap(find.text('Controls'));
+      await _settle(
+        tester,
+        () => find.byType(ContentControlsTab).evaluate().isNotEmpty,
+      );
+      final tile = find.byKey(const ValueKey('controls-family-cloud-tile'));
+      await tester.scrollUntilVisible(
+        tile,
+        350,
+        scrollable: find.descendant(
+          of: find.byType(ContentControlsTab),
+          matching: find.byType(Scrollable),
+        ),
+      );
 
       await tester.tap(tile);
       await _settle(
@@ -641,13 +668,13 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SuggestAndAboutTab(
+            body: ContentControlsTab(
               settings: AppSettings(
                 onboardingCompleted: true,
                 profiles: [kidA],
               ),
+              profile: kidA,
               stateStore: AppStateStore(directory: dir),
-              suggestionService: SuggestionService(queueDir: dir),
               onSettingsChanged: (s) => applied = s,
               // Not cleared, and never asked.
               parentGateGuard: ParentGateGuard(
@@ -661,7 +688,15 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Export / Import Local Backup'));
+      final backupTile = find.text('Export / Import Local Backup');
+      await tester.scrollUntilVisible(
+        backupTile,
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(backupTile);
+      await tester.pumpAndSettle();
+      await tester.tap(backupTile);
       await tester.pumpAndSettle();
       expect(find.text('Local Backup (Export / Import)'), findsOneWidget);
       expect(prompts, 0);
@@ -728,8 +763,20 @@ void main() {
       await tester.tap(export);
       await _settle(tester, () => share.sharedCardId == 'mine');
 
-      final tile = find.byKey(const ValueKey('studio-family-cloud-tile'));
-      await tester.ensureVisible(tile);
+      await tester.tap(find.text('Controls'));
+      await _settle(
+        tester,
+        () => find.byType(ContentControlsTab).evaluate().isNotEmpty,
+      );
+      final tile = find.byKey(const ValueKey('controls-family-cloud-tile'));
+      await tester.scrollUntilVisible(
+        tile,
+        350,
+        scrollable: find.descendant(
+          of: find.byType(ContentControlsTab),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(tile);
       await _settle(

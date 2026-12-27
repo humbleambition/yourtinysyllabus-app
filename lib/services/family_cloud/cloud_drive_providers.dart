@@ -20,12 +20,35 @@ abstract class ChildFolderCapableCloudProvider implements FamilyCloudProvider {
   });
 }
 
-/// Google Drive REST v3 adapter using the user's own Drive account bearer token.
+/// Extended capability for OAuth-connected cloud drive providers that support
+/// auto-provisioning a family root + child subfolders, email-based invite-only
+/// sharing, and auto-discovery of child folders shared with an invited account.
+abstract class FamilyDriveProvisioningAndSharingProvider
+    implements ChildFolderCapableCloudProvider {
+  Future<ProvisionedFamilyFolders> provisionFamilyFolders({
+    required String familyName,
+    required List<FamilyKidRosterEntry> kids,
+    String accountEmailHint = '',
+    String? existingRootFolderId,
+  });
+
+  Future<FolderEmailShareResult> shareChildFolderWithEmail({
+    required ChildCloudFolderLink folder,
+    required String email,
+    bool sendNotificationEmail = true,
+  });
+
+  Future<List<ChildCloudFolderLink>> discoverSharedChildFolders({
+    String accountEmailHint = '',
+  });
+}
+
+/// Google Drive REST v3 adapter using the user's own OAuth bearer token.
 ///
 /// Zero company servers, zero third-party OAuth tracking SDKs: communicates
 /// strictly between the family's device and `googleapis.com`.
 class GoogleDriveFamilyCloudProvider
-    implements ChildFolderCapableCloudProvider {
+    implements FamilyDriveProvisioningAndSharingProvider {
   GoogleDriveFamilyCloudProvider({
     required this.bearerToken,
     this.folderId = '',
@@ -56,13 +79,57 @@ class GoogleDriveFamilyCloudProvider
         ...?extra,
       };
 
-  @override
-  Future<ChildCloudFolderLink> createOrLinkChildFolder({
-    required String profileId,
-    required String childName,
-    String accountEmailHint = '',
+  static String _escapeDriveQueryValue(String value) =>
+      value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+
+  static String _slugProfileId(String childName, String folderId) {
+    final slug = childName
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    if (slug.isNotEmpty) return 'shared_$slug';
+    final cleanId = folderId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    return cleanId.isNotEmpty ? 'shared_$cleanId' : 'shared_child';
+  }
+
+  Future<({String id, String name, String webViewLink})?> _findFolderByName(
+    String name, {
+    String? parentId,
   }) async {
-    final folderName = ChildCloudFolderLink.defaultFolderNameForChild(childName);
+    final escaped = _escapeDriveQueryValue(name);
+    final parentClause = parentId != null && parentId.isNotEmpty
+        ? " and '${_escapeDriveQueryValue(parentId)}' in parents"
+        : '';
+    final query = Uri.encodeQueryComponent(
+      "name = '$escaped' and mimeType = 'application/vnd.google-apps.folder'$parentClause and trashed = false",
+    );
+    final res = await _client
+        .get(
+          _apiBaseUri.resolve('files?q=$query&fields=files(id,name,webViewLink)'),
+          headers: _headers(),
+        )
+        .timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) return null;
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    final files = (decoded['files'] as List?) ?? const [];
+    if (files.isEmpty) return null;
+    final first = files.first as Map<String, dynamic>;
+    final id = (first['id'] ?? '').toString();
+    if (id.isEmpty) return null;
+    final foundName = (first['name'] ?? name).toString();
+    final webViewLink = (first['webViewLink'] ??
+            'https://drive.google.com/drive/folders/$id')
+        .toString();
+    return (id: id, name: foundName, webViewLink: webViewLink);
+  }
+
+  Future<({String id, String name, String webViewLink})> _ensureFolder(
+    String folderName, {
+    String? parentId,
+  }) async {
+    final existing = await _findFolderByName(folderName, parentId: parentId);
+    if (existing != null) return existing;
+
     final res = await _client
         .post(
           _apiBaseUri.resolve('files?fields=id,name,webViewLink'),
@@ -70,7 +137,7 @@ class GoogleDriveFamilyCloudProvider
           body: jsonEncode({
             'name': folderName,
             'mimeType': 'application/vnd.google-apps.folder',
-            if (folderId.isNotEmpty) 'parents': [folderId],
+            if (parentId != null && parentId.isNotEmpty) 'parents': [parentId],
           }),
         )
         .timeout(timeout);
@@ -89,17 +156,203 @@ class GoogleDriveFamilyCloudProvider
       shareUrl,
       FamilyCloudProviderType.googleDrive,
     );
+    return (
+      id: newId,
+      name: (decoded['name'] ?? folderName).toString(),
+      webViewLink: shareUrl,
+    );
+  }
+
+  @override
+  Future<ChildCloudFolderLink> createOrLinkChildFolder({
+    required String profileId,
+    required String childName,
+    String accountEmailHint = '',
+  }) async {
+    final folderName = ChildCloudFolderLink.defaultFolderNameForChild(childName);
+    final created = await _ensureFolder(
+      folderName,
+      parentId: folderId.isNotEmpty ? folderId : null,
+    );
     return ChildCloudFolderLink(
       profileId: profileId,
       childName: childName,
       provider: FamilyCloudProviderType.googleDrive,
-      folderId: newId,
-      folderName: folderName,
-      folderShareUrl: shareUrl,
+      folderId: created.id,
+      folderName: created.name,
+      folderShareUrl: created.webViewLink,
       accountEmailHint:
           accountEmailHint.isNotEmpty ? accountEmailHint : this.accountEmailHint,
       connectedAt: DateTime.now().toUtc(),
     );
+  }
+
+  @override
+  Future<ProvisionedFamilyFolders> provisionFamilyFolders({
+    required String familyName,
+    required List<FamilyKidRosterEntry> kids,
+    String accountEmailHint = '',
+    String? existingRootFolderId,
+  }) async {
+    final rootName = ChildCloudFolderLink.defaultRootFolderName(familyName);
+    ({String id, String name, String webViewLink}) root;
+    if (existingRootFolderId != null && existingRootFolderId.trim().isNotEmpty) {
+      final checkRes = await _client
+          .get(
+            _apiBaseUri.resolve(
+              'files/${existingRootFolderId.trim()}?fields=id,name,webViewLink,trashed',
+            ),
+            headers: _headers(),
+          )
+          .timeout(timeout);
+      if (checkRes.statusCode >= 200 && checkRes.statusCode < 300) {
+        final decoded = jsonDecode(checkRes.body) as Map<String, dynamic>;
+        if (decoded['trashed'] != true &&
+            (decoded['id'] ?? '').toString().isNotEmpty) {
+          final id = decoded['id'].toString();
+          root = (
+            id: id,
+            name: (decoded['name'] ?? rootName).toString(),
+            webViewLink: (decoded['webViewLink'] ??
+                    'https://drive.google.com/drive/folders/$id')
+                .toString(),
+          );
+        } else {
+          root = await _ensureFolder(rootName);
+        }
+      } else {
+        root = await _ensureFolder(rootName);
+      }
+    } else {
+      root = await _ensureFolder(rootName);
+    }
+
+    final childFolders = <String, ChildCloudFolderLink>{};
+    for (final kid in kids) {
+      final childFolderName =
+          ChildCloudFolderLink.defaultFolderNameForChild(kid.name);
+      final sub = await _ensureFolder(childFolderName, parentId: root.id);
+      childFolders[kid.id] = ChildCloudFolderLink(
+        profileId: kid.id,
+        childName: kid.name,
+        provider: FamilyCloudProviderType.googleDrive,
+        folderId: sub.id,
+        folderName: sub.name,
+        folderShareUrl: sub.webViewLink,
+        accountEmailHint: accountEmailHint.isNotEmpty
+            ? accountEmailHint
+            : this.accountEmailHint,
+        connectedAt: DateTime.now().toUtc(),
+      );
+    }
+
+    return ProvisionedFamilyFolders(
+      rootFolderId: root.id,
+      rootFolderName: root.name,
+      rootFolderShareUrl: root.webViewLink,
+      childFolders: childFolders,
+    );
+  }
+
+  @override
+  Future<FolderEmailShareResult> shareChildFolderWithEmail({
+    required ChildCloudFolderLink folder,
+    required String email,
+    bool sendNotificationEmail = true,
+  }) async {
+    final normalizedEmail =
+        ChildCloudFolderLink.validateCollaboratorEmail(email);
+    if (folder.folderId.trim().isEmpty) {
+      throw const FormatException('Child folder is missing a Google Drive ID.');
+    }
+    final uri = _apiBaseUri.resolve(
+      'files/${folder.folderId}/permissions?sendNotificationEmail=$sendNotificationEmail&fields=id,emailAddress,role,type',
+    );
+    final res = await _client
+        .post(
+          uri,
+          headers: _headers({'Content-Type': 'application/json; charset=utf-8'}),
+          body: jsonEncode({
+            // Strictly invite-only collaborator access — never type: "anyone".
+            'type': 'user',
+            'role': 'writer',
+            'emailAddress': normalizedEmail,
+          }),
+        )
+        .timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpExceptionWithStatus(
+        res.statusCode,
+        'Could not share "${folder.folderName}" with $normalizedEmail (${res.statusCode}). You can still copy or send the fallback invite link.',
+      );
+    }
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    final updatedFolder = folder.withSharedEmail(normalizedEmail);
+    return FolderEmailShareResult(
+      email: normalizedEmail,
+      updatedFolder: updatedFolder,
+      sharedViaApi: true,
+      permissionId: (decoded['id'] ?? '').toString(),
+      fallbackShareMessage: updatedFolder.buildShareMessage(),
+      note:
+          'Invited $normalizedEmail as an invite-only collaborator on "${folder.folderName}".',
+    );
+  }
+
+  @override
+  Future<List<ChildCloudFolderLink>> discoverSharedChildFolders({
+    String accountEmailHint = '',
+  }) async {
+    final query = Uri.encodeQueryComponent(
+      "sharedWithMe = true and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+    );
+    final uri = _apiBaseUri.resolve(
+      'files?q=$query&fields=files(id,name,webViewLink)',
+    );
+    final res = await _client.get(uri, headers: _headers()).timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpExceptionWithStatus(
+        res.statusCode,
+        'Could not search shared Google Drive folders (${res.statusCode}).',
+      );
+    }
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    final files = (decoded['files'] as List?) ?? const [];
+    final discovered = <ChildCloudFolderLink>[];
+    for (final raw in files.whereType<Map<String, dynamic>>()) {
+      final id = (raw['id'] ?? '').toString().trim();
+      final name = (raw['name'] ?? '').toString().trim();
+      if (id.isEmpty || name.isEmpty) continue;
+      final childName = ChildCloudFolderLink.parseChildNameFromFolderName(name);
+      if (childName == null) continue;
+      final shareUrl = (raw['webViewLink'] ??
+              'https://drive.google.com/drive/folders/$id')
+          .toString();
+      try {
+        ChildCloudFolderLink.validateInviteOnlyFolderUrl(
+          shareUrl,
+          FamilyCloudProviderType.googleDrive,
+        );
+      } catch (_) {
+        continue;
+      }
+      discovered.add(
+        ChildCloudFolderLink(
+          profileId: _slugProfileId(childName, id),
+          childName: childName,
+          provider: FamilyCloudProviderType.googleDrive,
+          folderId: id,
+          folderName: name,
+          folderShareUrl: shareUrl,
+          accountEmailHint: accountEmailHint.isNotEmpty
+              ? accountEmailHint
+              : this.accountEmailHint,
+          connectedAt: DateTime.now().toUtc(),
+          isSharedWithMe: true,
+        ),
+      );
+    }
+    return discovered;
   }
 
   @override
@@ -679,19 +932,27 @@ class ICloudDriveFamilyCloudProvider
 }
 
 /// Multi-folder in-memory cloud provider for deterministic tests covering
-/// per-child folders (`YourTinySyllabus - [ChildName]`) across Google Drive,
+/// per-child folders (`YourTinySyllabus - [ChildName]`), auto-provisioning,
+/// email collaborator sharing, and shared-folder discovery across Google Drive,
 /// iCloud Drive, and OneDrive without any server middleman.
 class InMemoryMultiFolderCloudProvider
-    implements ChildFolderCapableCloudProvider {
+    implements FamilyDriveProvisioningAndSharingProvider {
   InMemoryMultiFolderCloudProvider({
     this.providerType = FamilyCloudProviderType.googleDrive,
     String? activeFolderId,
     Map<String, InMemoryFamilyCloudProvider>? sharedRegistry,
+    Map<String, ChildCloudFolderLink>? folderMetadataRegistry,
+    Map<String, Set<String>>? sharedPermissionsByEmail,
   })  : _folders = sharedRegistry ?? <String, InMemoryFamilyCloudProvider>{},
+        _folderMeta =
+            folderMetadataRegistry ?? <String, ChildCloudFolderLink>{},
+        _sharedByEmail = sharedPermissionsByEmail ?? <String, Set<String>>{},
         _activeFolderId = activeFolderId ?? 'root';
 
   final FamilyCloudProviderType providerType;
   final Map<String, InMemoryFamilyCloudProvider> _folders;
+  final Map<String, ChildCloudFolderLink> _folderMeta;
+  final Map<String, Set<String>> _sharedByEmail;
   final String _activeFolderId;
 
   InMemoryFamilyCloudProvider folderStore(String folderId) =>
@@ -702,6 +963,8 @@ class InMemoryMultiFolderCloudProvider
         providerType: providerType,
         activeFolderId: folderId,
         sharedRegistry: _folders,
+        folderMetadataRegistry: _folderMeta,
+        sharedPermissionsByEmail: _sharedByEmail,
       );
 
   @override
@@ -723,7 +986,7 @@ class InMemoryMultiFolderCloudProvider
       FamilyCloudProviderType.webDav =>
         'https://cloud.example.com/dav/$folderId/',
     };
-    return ChildCloudFolderLink(
+    final link = ChildCloudFolderLink(
       profileId: profileId,
       childName: childName,
       provider: providerType,
@@ -733,6 +996,91 @@ class InMemoryMultiFolderCloudProvider
       accountEmailHint: accountEmailHint,
       connectedAt: DateTime.now().toUtc(),
     );
+    _folderMeta[folderId] = link;
+    return link;
+  }
+
+  @override
+  Future<ProvisionedFamilyFolders> provisionFamilyFolders({
+    required String familyName,
+    required List<FamilyKidRosterEntry> kids,
+    String accountEmailHint = '',
+    String? existingRootFolderId,
+  }) async {
+    final rootName = ChildCloudFolderLink.defaultRootFolderName(familyName);
+    final rootId = (existingRootFolderId != null &&
+            existingRootFolderId.trim().isNotEmpty)
+        ? existingRootFolderId.trim()
+        : 'root_${providerType.name}';
+    folderStore(rootId);
+    final rootShareUrl = switch (providerType) {
+      FamilyCloudProviderType.googleDrive =>
+        'https://drive.google.com/drive/folders/$rootId',
+      FamilyCloudProviderType.iCloudDrive =>
+        'https://www.icloud.com/iclouddrive/$rootId',
+      FamilyCloudProviderType.oneDrive =>
+        'https://onedrive.live.com/?id=$rootId',
+      FamilyCloudProviderType.webDav =>
+        'https://cloud.example.com/dav/$rootId/',
+    };
+
+    final childFolders = <String, ChildCloudFolderLink>{};
+    for (final kid in kids) {
+      childFolders[kid.id] = await createOrLinkChildFolder(
+        profileId: kid.id,
+        childName: kid.name,
+        accountEmailHint: accountEmailHint,
+      );
+    }
+
+    return ProvisionedFamilyFolders(
+      rootFolderId: rootId,
+      rootFolderName: rootName,
+      rootFolderShareUrl: rootShareUrl,
+      childFolders: childFolders,
+    );
+  }
+
+  @override
+  Future<FolderEmailShareResult> shareChildFolderWithEmail({
+    required ChildCloudFolderLink folder,
+    required String email,
+    bool sendNotificationEmail = true,
+  }) async {
+    final normalizedEmail =
+        ChildCloudFolderLink.validateCollaboratorEmail(email);
+    final updated = folder.withSharedEmail(normalizedEmail);
+    _folderMeta[folder.folderId] = updated;
+    _sharedByEmail
+        .putIfAbsent(normalizedEmail, () => <String>{})
+        .add(folder.folderId);
+    return FolderEmailShareResult(
+      email: normalizedEmail,
+      updatedFolder: updated,
+      sharedViaApi: true,
+      permissionId: 'perm_${folder.folderId}_$normalizedEmail',
+      fallbackShareMessage: updated.buildShareMessage(),
+      note:
+          'Invited $normalizedEmail as an invite-only collaborator on "${folder.folderName}".',
+    );
+  }
+
+  @override
+  Future<List<ChildCloudFolderLink>> discoverSharedChildFolders({
+    String accountEmailHint = '',
+  }) async {
+    final normalized = accountEmailHint.trim().toLowerCase();
+    final ids = normalized.isNotEmpty
+        ? (_sharedByEmail[normalized] ?? const <String>{})
+        : _sharedByEmail.values.expand((s) => s).toSet();
+    return [
+      for (final id in ids)
+        if (_folderMeta[id] != null)
+          _folderMeta[id]!.copyWith(
+            accountEmailHint: normalized,
+            isSharedWithMe: true,
+          ),
+    ];
   }
 
   @override
@@ -784,7 +1132,7 @@ class FamilyCloudProviderFactory {
         }
         return GoogleDriveFamilyCloudProvider(
           bearerToken: config.bearerToken,
-          folderId: childFolder?.folderId ?? '',
+          folderId: childFolder?.folderId ?? config.rootFolderId,
           accountEmailHint: config.accountEmailHint,
         );
       case FamilyCloudProviderType.oneDrive:

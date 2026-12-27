@@ -1,39 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../models/app_settings.dart';
-import '../../services/billing/entitlement_models.dart';
-import '../../services/billing/entitlement_service.dart';
 import '../../services/suggestion_service.dart';
-import '../../storage/app_state_store.dart';
-import '../gate/parent_gate_guard.dart';
-import 'paywall_screen.dart';
 
-/// Parent Zone Tab 4: "Suggest a Topic or Game" (strictly anonymous) +
-/// About & Compliance (2-Tier Subscription & Restore Purchases, Export/Import
-/// Backup, Privacy Policy, Support email, CC BY / CC BY-SA Credits).
+/// Parent Zone Suggest tab: strictly "Suggest a Topic or Game" (anonymous
+/// parent feedback). About & Compliance lives under the Controls tab.
 class SuggestAndAboutTab extends StatefulWidget {
   const SuggestAndAboutTab({
     super.key,
     required this.settings,
-    required this.stateStore,
     required this.suggestionService,
-    required this.onSettingsChanged,
-    this.entitlementService,
-    this.parentGateGuard,
-    this.onEntitlementUpdated,
   });
 
   final AppSettings settings;
-  final AppStateStore stateStore;
   final SuggestionService suggestionService;
-  final void Function(AppSettings updated) onSettingsChanged;
-  final EntitlementService? entitlementService;
-
-  /// Stands in front of the paywall, Restore and the backup dialog. Without
-  /// it none of them opens.
-  final ParentGateGuard? parentGateGuard;
-  final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
 
   @override
   State<SuggestAndAboutTab> createState() => _SuggestAndAboutTabState();
@@ -72,77 +52,6 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
     });
   }
 
-  Future<void> _showExportImportDialog() async {
-    // No gate of its own: this tab only exists inside the Parent Zone
-    // (A-GATE-1).
-    final exported = widget.stateStore.exportBackupJson(widget.settings);
-
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _ExportImportBackupDialog(
-        exportedJson: exported,
-        stateStore: widget.stateStore,
-        // Where this device opens is its own choice, never the backup's.
-        onRestored: (restored) => widget.onSettingsChanged(
-          restored.keepingDeviceZoneOf(widget.settings),
-        ),
-        parentMessenger: ScaffoldMessenger.maybeOf(context),
-      ),
-    );
-  }
-
-  Future<void> _openPaywall() async {
-    final service = widget.entitlementService;
-    final guard = widget.parentGateGuard;
-    if (service == null || guard == null) return;
-    if (!await guard.ensureCleared(context) || !mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => PaywallScreen(
-          entitlementService: service,
-          parentGateGuard: guard,
-          onEntitlementUpdated: (snap) {
-            widget.onEntitlementUpdated?.call(snap);
-            if (mounted) setState(() {});
-          },
-        ),
-      ),
-    );
-  }
-
-  Future<void> _restorePurchases() async {
-    final service = widget.entitlementService;
-    final guard = widget.parentGateGuard;
-    if (service == null || guard == null) return;
-    if (!await guard.ensureCleared(context) || !mounted) return;
-    final outcome = await service.restore(gate: guard.session);
-    widget.onEntitlementUpdated?.call(outcome.snapshot);
-    if (!mounted) return;
-    setState(() {});
-    if (outcome.isProblem) {
-      _showInfoDialog('Restore Purchases', outcome.message);
-    } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(outcome.message)));
-    }
-  }
-
-  void _showInfoDialog(String title, String body) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(body)),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListView(
@@ -165,10 +74,12 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
+                  key: const ValueKey('suggest-idea-input'),
                   controller: _ideaController,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                    hintText: 'e.g. Dinosaur counting game or Taiwan train sounds...',
+                    hintText:
+                        'e.g. Dinosaur counting game or Taiwan train sounds...',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -180,13 +91,16 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
                       label: Text('Ages $band'),
                       selected: _selectedAgeBand == band,
                       onSelected: (selected) {
-                        setState(() => _selectedAgeBand = selected ? band : null);
+                        setState(
+                          () => _selectedAgeBand = selected ? band : null,
+                        );
                       },
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
+                  key: const ValueKey('suggest-send-btn'),
                   onPressed: _sending ? null : _sendSuggestion,
                   icon: const Icon(Icons.send_rounded),
                   label: Text(_sending ? 'Sending...' : 'Send'),
@@ -204,182 +118,6 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'About & Compliance',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Column(
-            children: [
-              if (widget.entitlementService != null &&
-                  widget.parentGateGuard != null) ...[
-                ListTile(
-                  key: const ValueKey('about-manage-plan-tile'),
-                  leading: const Icon(Icons.workspace_premium_rounded,
-                      color: Color(0xFF4F46E5)),
-                  title: const Text('Subscription Plans (Core & Family Pro)'),
-                  subtitle: Text(
-                    switch (widget.entitlementService!.effectiveTier()) {
-                      SubscriptionTier.familyPro =>
-                        'Active: Family Pro (7-day offline grace enabled)',
-                      SubscriptionTier.core => 'Active: Core',
-                      SubscriptionTier.free =>
-                        'Upgrade for full offline library & Family Cloud Sync',
-                    },
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: _openPaywall,
-                ),
-                const Divider(height: 1),
-              ],
-              ListTile(
-                key: const ValueKey('about-restore-purchases-tile'),
-                leading: const Icon(Icons.restore_rounded),
-                title: const Text('Restore Purchases'),
-                subtitle: const Text(
-                  'Restore Core or Family Pro from App Store / Google Play',
-                ),
-                onTap: _restorePurchases,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.import_export_rounded),
-                title: const Text('Export / Import Local Backup'),
-                subtitle: const Text('Transfer profiles & settings offline'),
-                onTap: _showExportImportDialog,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.privacy_tip_outlined),
-                title: const Text('Privacy Policy'),
-                subtitle: const Text('COPPA-compliant · Zero tracking or ads'),
-                onTap: () => _showInfoDialog(
-                  'Privacy Policy (Summary)',
-                  'Your Tiny Syllabus is 100% offline-first and COPPA-compliant.\n\n'
-                      '• Zero third-party analytics, ads, crash reporters, or device IDs.\n'
-                      '• Android Advertising ID permission (AD_ID) is explicitly stripped.\n'
-                      '• Kid profiles, birthdays, and history stay strictly on your device.\n'
-                      '• Anonymous topic suggestions send only your typed idea and optional age band.',
-                ),
-              ),
-              const Divider(height: 1),
-              const ListTile(
-                leading: Icon(Icons.mail_outline_rounded),
-                title: Text('Support'),
-                subtitle: Text('support@yourtinysyllabus.com'),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.attribution_rounded),
-                title: const Text('CC BY / CC BY-SA Credits'),
-                subtitle: const Text('Open educational asset attributions'),
-                onTap: () => _showInfoDialog(
-                  'CC BY / CC BY-SA Credits',
-                  'Your Tiny Syllabus honors all Creative Commons Attribution (CC BY 4.0) and ShareAlike (CC BY-SA 4.0) open educational resources bundled in card packs.\n\n'
-                      'Phase 1 includes original sample HTML5 test cards. Future library packs will list per-asset creator attributions here.',
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Modal dialog for copying or importing an offline JSON backup.
-///
-/// Owns its [TextEditingController] so disposal waits until the dialog route
-/// finishes animating out.
-class _ExportImportBackupDialog extends StatefulWidget {
-  const _ExportImportBackupDialog({
-    required this.exportedJson,
-    required this.stateStore,
-    required this.onRestored,
-    required this.parentMessenger,
-  });
-
-  final String exportedJson;
-  final AppStateStore stateStore;
-  final void Function(AppSettings updated) onRestored;
-  final ScaffoldMessengerState? parentMessenger;
-
-  @override
-  State<_ExportImportBackupDialog> createState() =>
-      _ExportImportBackupDialogState();
-}
-
-class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
-  final TextEditingController _importController = TextEditingController();
-
-  @override
-  void dispose() {
-    _importController.dispose();
-    super.dispose();
-  }
-
-  void _showSnack(String message) {
-    final messenger =
-        widget.parentMessenger ?? ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Local Backup (Export / Import)'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FilledButton.tonalIcon(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: widget.exportedJson));
-                _showSnack('Backup JSON copied to clipboard');
-              },
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text('Copy Backup JSON'),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Or paste backup JSON below to restore:',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _importController,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: '{ "schemaVersion": 1, ... }',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-        FilledButton(
-          onPressed: () {
-            try {
-              final restored = widget.stateStore.importBackupJson(
-                _importController.text,
-              );
-              widget.onRestored(restored);
-              Navigator.of(context).pop();
-              _showSnack('Local backup restored!');
-            } catch (_) {
-              _showSnack('Invalid backup JSON');
-            }
-          },
-          child: const Text('Import'),
         ),
       ],
     );

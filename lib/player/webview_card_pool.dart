@@ -242,6 +242,20 @@ class WebViewCardPool {
       } catch (_) {}
     }
   }
+
+  /// Stops all HTML5 audio/video timers across pooled slots and blanks every
+  /// controller so no WebView background music lingers after route unmount.
+  Future<void> dispose() async {
+    await pauseAllAudio();
+    final blankUri = Uri.parse('about:blank');
+    for (final slot in _slots) {
+      slot.boundPageIndex = null;
+      slot.loadedCacheKey = null;
+      try {
+        await slot.controller.loadRequest(blankUri);
+      } catch (_) {}
+    }
+  }
 }
 
 class _PooledSlot {

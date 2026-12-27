@@ -130,8 +130,19 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
       await tester.pumpAndSettle();
 
-      // Storage meter visible
-      expect(find.byKey(const ValueKey('bucket2-storage-meter-text')), findsOneWidget);
+      // Storage meter and Family Cloud moved out of Parent Studio into Controls.
+      expect(
+        find.byKey(const ValueKey('bucket2-storage-meter-text')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('family-offline-storage-meter-text')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-family-cloud-tile')),
+        findsNothing,
+      );
 
       // Tap "+ Add Photo / Video"
       await tester.tap(find.byKey(const ValueKey('studio-add-media-btn')));

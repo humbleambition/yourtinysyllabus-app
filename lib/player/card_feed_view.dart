@@ -109,6 +109,8 @@ class _CardFeedViewState extends State<CardFeedView> {
   @override
   void dispose() {
     unawaited(_karaokeSub?.cancel());
+    unawaited(widget.voicePlayer.stop());
+    unawaited(_pool?.dispose());
     _pageController.dispose();
     super.dispose();
   }

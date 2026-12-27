@@ -7,12 +7,15 @@ import '../../models/kid_profile.dart';
 import '../../services/family_cloud/cloud_drive_providers.dart';
 import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
+import '../../services/family_cloud/google_drive_oauth_service.dart';
 import '../../services/family_cloud/webdav_family_cloud_provider.dart';
 
-/// Locked Parent Gate screen for linking a private family cloud drive
-/// (Google Drive, iCloud Drive, OneDrive, or private WebDAV), managing
-/// invite-only per-child folders (`YourTinySyllabus - [ChildName]`), inviting
-/// contributors, and configuring family card playback cadence.
+/// Parent Zone screen for linking a private family cloud drive (Google Drive
+/// via standard OAuth 2.0 PKCE, iCloud Drive, OneDrive, or private WebDAV),
+/// auto-provisioning the family root folder and per-child subfolders
+/// (`YourTinySyllabus - <Child>`), sharing child folders by email or fallback
+/// invite/deep link, auto-discovering shared child folders, and configuring
+/// family card playback cadence.
 class FamilyCloudScreen extends StatefulWidget {
   const FamilyCloudScreen({
     super.key,
@@ -20,6 +23,7 @@ class FamilyCloudScreen extends StatefulWidget {
     required this.onSettingsChanged,
     this.onSyncNow,
     this.providerFactory,
+    this.googleOAuthService,
     this.onOpenContributorJoin,
     this.isFamilyPro = true,
     this.isFamilyProResolver,
@@ -30,6 +34,7 @@ class FamilyCloudScreen extends StatefulWidget {
   final void Function(AppSettings updated) onSettingsChanged;
   final Future<FamilySyncResult?> Function()? onSyncNow;
   final FamilyCloudProvider Function(FamilyCloudConfig config)? providerFactory;
+  final GoogleDriveOAuthService? googleOAuthService;
   final VoidCallback? onOpenContributorJoin;
   final bool isFamilyPro;
   final bool Function()? isFamilyProResolver;
@@ -40,6 +45,9 @@ class FamilyCloudScreen extends StatefulWidget {
 }
 
 class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
+  late final GoogleDriveOAuthService _oauthService;
+  late final bool _ownsOAuthService;
+
   late TextEditingController _familyNameController;
   late TextEditingController _accountEmailController;
   late TextEditingController _urlController;
@@ -54,6 +62,18 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
   late Map<String, ChildCloudFolderLink> _childFolders;
   late FamilyPlaybackSettings _playbackSettings;
 
+  // Managed OAuth state for Google Drive (never exposed as raw manual token text box).
+  String _googleEmail = '';
+  String _googleAccessToken = '';
+  String _googleRefreshToken = '';
+  DateTime? _googleTokenExpiresAt;
+  List<String> _googleScopes = const <String>[];
+  String _rootFolderId = '';
+  String _rootFolderName = '';
+  String _rootFolderShareUrl = '';
+
+  bool _signingIn = false;
+  bool _discovering = false;
   bool _testing = false;
   bool _syncing = false;
   String? _statusMessage;
@@ -63,19 +83,37 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
   @override
   void initState() {
     super.initState();
+    _ownsOAuthService = widget.googleOAuthService == null;
+    _oauthService = widget.googleOAuthService ?? GoogleDriveOAuthService();
+
     final cfg = widget.settings.familyCloudConfig;
     _familyNameController = TextEditingController(text: cfg.familyName);
     _accountEmailController = TextEditingController(text: cfg.accountEmailHint);
     _urlController = TextEditingController(text: cfg.endpointUrl);
     _usernameController = TextEditingController(text: cfg.username);
     _passwordController = TextEditingController(text: cfg.password);
-    _tokenController = TextEditingController(text: cfg.bearerToken);
+    _tokenController = TextEditingController(
+      text: cfg.providerType == FamilyCloudProviderType.googleDrive
+          ? ''
+          : cfg.bearerToken,
+    );
     _enabled = cfg.enabled;
     _providerType = cfg.providerType;
     _wifiOnly = cfg.wifiOnly;
     _autoOffload = widget.settings.autoOffloadBucket2;
     _childFolders = Map<String, ChildCloudFolderLink>.from(cfg.childFolders);
     _playbackSettings = widget.settings.familyPlaybackSettings;
+
+    if (cfg.providerType == FamilyCloudProviderType.googleDrive) {
+      _googleEmail = cfg.accountEmailHint;
+      _googleAccessToken = cfg.bearerToken;
+      _googleRefreshToken = cfg.oauthRefreshToken;
+      _googleTokenExpiresAt = cfg.oauthTokenExpiresAt;
+      _googleScopes = List<String>.from(cfg.oauthScopes);
+      _rootFolderId = cfg.rootFolderId;
+      _rootFolderName = cfg.rootFolderName;
+      _rootFolderShareUrl = cfg.rootFolderShareUrl;
+    }
   }
 
   @override
@@ -86,6 +124,9 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
 
   @override
   void dispose() {
+    if (_ownsOAuthService) {
+      _oauthService.dispose();
+    }
     _familyNameController.dispose();
     _accountEmailController.dispose();
     _urlController.dispose();
@@ -95,21 +136,51 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     super.dispose();
   }
 
+  bool get _isGoogleConnected =>
+      _googleAccessToken.trim().isNotEmpty ||
+      _googleRefreshToken.trim().isNotEmpty;
+
   FamilyCloudConfig _currentConfig() {
+    final isGoogle = _providerType == FamilyCloudProviderType.googleDrive;
     return FamilyCloudConfig(
       enabled: _enabled,
       providerType: _providerType,
-      accountEmailHint: _accountEmailController.text.trim(),
-      endpointUrl: _urlController.text.trim(),
+      accountEmailHint:
+          isGoogle ? _googleEmail.trim() : _accountEmailController.text.trim(),
+      endpointUrl: isGoogle ? _rootFolderShareUrl : _urlController.text.trim(),
       username: _usernameController.text.trim(),
       password: _passwordController.text,
-      bearerToken: _tokenController.text.trim(),
+      bearerToken: isGoogle
+          ? _googleAccessToken.trim()
+          : _tokenController.text.trim(),
+      oauthRefreshToken: isGoogle ? _googleRefreshToken.trim() : '',
+      oauthTokenExpiresAt: isGoogle ? _googleTokenExpiresAt : null,
+      oauthScopes: isGoogle ? _googleScopes : const <String>[],
+      rootFolderId: isGoogle ? _rootFolderId.trim() : '',
+      rootFolderName: isGoogle ? _rootFolderName.trim() : '',
+      rootFolderShareUrl: isGoogle ? _rootFolderShareUrl.trim() : '',
       familyName: _familyNameController.text.trim().isEmpty
           ? 'Our Family Folder'
           : _familyNameController.text.trim(),
       wifiOnly: _wifiOnly,
       childFolders: _childFolders,
     );
+  }
+
+  void _disposeProvider(FamilyCloudProvider provider) {
+    if (provider is WebDavFamilyCloudProvider) provider.dispose();
+    if (provider is GoogleDriveFamilyCloudProvider) provider.dispose();
+    if (provider is OneDriveFamilyCloudProvider) provider.dispose();
+  }
+
+  FamilyCloudProvider _createProvider(
+    FamilyCloudConfig cfg, {
+    ChildCloudFolderLink? childFolder,
+  }) {
+    if (widget.providerFactory != null) {
+      return widget.providerFactory!(cfg);
+    }
+    return FamilyCloudProviderFactory.create(cfg, childFolder: childFolder);
   }
 
   void _commitSettings({String? message, bool isError = false}) {
@@ -121,7 +192,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         autoOffloadBucket2: _autoOffload,
       ),
     );
-    if (message != null) {
+    if (message != null && mounted) {
       setState(() {
         _statusMessage = message;
         _statusIsError = isError;
@@ -148,6 +219,219 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     return true;
   }
 
+  Future<void> _signInWithGoogleAndProvision() async {
+    if (_signingIn) return;
+    setState(() {
+      _signingIn = true;
+      _statusMessage = null;
+      _statusIsError = false;
+    });
+
+    try {
+      final session = await _oauthService.signIn(
+        loginHint: _googleEmail.isNotEmpty ? _googleEmail : null,
+      );
+      if (!mounted) return;
+      setState(() {
+        _enabled = true;
+        _providerType = FamilyCloudProviderType.googleDrive;
+        _googleEmail = session.email;
+        _googleAccessToken = session.accessToken;
+        if (session.refreshToken.isNotEmpty) {
+          _googleRefreshToken = session.refreshToken;
+        }
+        _googleTokenExpiresAt = session.expiresAt;
+        _googleScopes = session.scopes;
+      });
+      await _provisionGoogleFamilyFolders(
+        statusPrefix: session.email.isNotEmpty
+            ? 'Signed in as ${session.email}. '
+            : 'Signed in with Google. ',
+      );
+    } on GoogleOAuthException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = err.message;
+        _statusIsError = !err.cancelled;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Google sign-in failed: $err';
+        _statusIsError = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _signingIn = false);
+      }
+    }
+  }
+
+  Future<void> _provisionGoogleFamilyFolders({String statusPrefix = ''}) async {
+    final cfg = _currentConfig();
+    final provider = _createProvider(cfg);
+    try {
+      if (provider is FamilyDriveProvisioningAndSharingProvider) {
+        final kids = widget.settings.profiles
+            .map(
+              (p) => FamilyKidRosterEntry(
+                id: p.id,
+                name: p.name,
+                avatar: p.avatar,
+              ),
+            )
+            .toList();
+        final provisioned = await provider.provisionFamilyFolders(
+          familyName: cfg.familyName,
+          kids: kids,
+          accountEmailHint: _googleEmail,
+          existingRootFolderId:
+              _rootFolderId.isNotEmpty ? _rootFolderId : null,
+        );
+        if (!mounted) return;
+        setState(() {
+          _rootFolderId = provisioned.rootFolderId;
+          _rootFolderName = provisioned.rootFolderName;
+          _rootFolderShareUrl = provisioned.rootFolderShareUrl;
+          for (final entry in provisioned.childFolders.entries) {
+            final existing = _childFolders[entry.key];
+            _childFolders[entry.key] = existing != null &&
+                    existing.sharedWithEmails.isNotEmpty
+                ? entry.value.copyWith(
+                    sharedWithEmails: existing.sharedWithEmails,
+                  )
+                : entry.value;
+          }
+        });
+        final childCount = provisioned.childFolders.length;
+        _commitSettings(
+          message:
+              '${statusPrefix}Ready: "${provisioned.rootFolderName}" with $childCount per-child folder(s).',
+        );
+        return;
+      }
+      _commitSettings(
+        message: '${statusPrefix}Connected to Google Drive.',
+      );
+    } catch (err) {
+      if (!mounted) return;
+      _commitSettings(
+        message:
+            '${statusPrefix}Signed in, but could not auto-create folders yet ($err). Tap Provision Folders to retry.',
+        isError: true,
+      );
+    } finally {
+      _disposeProvider(provider);
+    }
+  }
+
+  Future<void> _signOutGoogle() async {
+    final tokenToRevoke =
+        _googleRefreshToken.isNotEmpty ? _googleRefreshToken : _googleAccessToken;
+    if (tokenToRevoke.isNotEmpty) {
+      await _oauthService.revokeToken(tokenToRevoke);
+    }
+    if (!mounted) return;
+    setState(() {
+      _googleEmail = '';
+      _googleAccessToken = '';
+      _googleRefreshToken = '';
+      _googleTokenExpiresAt = null;
+      _googleScopes = const <String>[];
+      _rootFolderId = '';
+      _rootFolderName = '';
+      _rootFolderShareUrl = '';
+    });
+    _commitSettings(message: 'Signed out of Google Drive.');
+  }
+
+  Future<void> _discoverSharedChildFolders() async {
+    if (_discovering) return;
+    if (_providerType == FamilyCloudProviderType.googleDrive &&
+        !_isGoogleConnected &&
+        widget.providerFactory == null) {
+      setState(() {
+        _statusMessage =
+            'Sign in with Google first to discover shared child folders.';
+        _statusIsError = true;
+      });
+      return;
+    }
+
+    setState(() {
+      _discovering = true;
+      _statusMessage = null;
+      _statusIsError = false;
+    });
+
+    final cfg = _currentConfig();
+    final provider = _createProvider(cfg);
+    try {
+      if (provider is! FamilyDriveProvisioningAndSharingProvider) {
+        if (!mounted) return;
+        setState(() {
+          _statusMessage =
+              'Shared folder auto-discovery is available with Google Drive sign-in.';
+          _statusIsError = false;
+        });
+        return;
+      }
+
+      final discovered = await provider.discoverSharedChildFolders(
+        accountEmailHint: _googleEmail,
+      );
+      if (!mounted) return;
+      if (discovered.isEmpty) {
+        setState(() {
+          _statusMessage =
+              'No shared "YourTinySyllabus - <Child>" folders were found for this account yet.';
+          _statusIsError = false;
+        });
+        return;
+      }
+
+      var matchedCount = 0;
+      setState(() {
+        _enabled = true;
+        for (final shared in discovered) {
+          final matchingProfile = widget.settings.profiles.where(
+            (p) =>
+                p.id == shared.profileId ||
+                p.name.trim().toLowerCase() ==
+                    shared.childName.trim().toLowerCase(),
+          );
+          final targetProfileId = matchingProfile.isNotEmpty
+              ? matchingProfile.first.id
+              : shared.profileId;
+          final targetChildName = matchingProfile.isNotEmpty
+              ? matchingProfile.first.name
+              : shared.childName;
+          _childFolders[targetProfileId] = shared.copyWith(
+            profileId: targetProfileId,
+            childName: targetChildName,
+            isSharedWithMe: true,
+          );
+          matchedCount++;
+        }
+      });
+      _commitSettings(
+        message:
+            'Discovered and linked $matchedCount shared child folder(s).',
+      );
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Could not discover shared folders: $err';
+        _statusIsError = true;
+      });
+    } finally {
+      _disposeProvider(provider);
+      if (mounted) {
+        setState(() => _discovering = false);
+      }
+    }
+  }
+
   Future<void> _testConnection() async {
     final cfg = _currentConfig();
     if (_providerType == FamilyCloudProviderType.webDav) {
@@ -169,21 +453,17 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
 
     final firstChild =
         _childFolders.isNotEmpty ? _childFolders.values.first : null;
-    final provider = widget.providerFactory != null
-        ? widget.providerFactory!(cfg)
-        : FamilyCloudProviderFactory.create(cfg, childFolder: firstChild);
+    final provider = _createProvider(cfg, childFolder: firstChild);
 
     final ok = await provider.testConnection();
-    if (provider is WebDavFamilyCloudProvider) provider.dispose();
-    if (provider is GoogleDriveFamilyCloudProvider) provider.dispose();
-    if (provider is OneDriveFamilyCloudProvider) provider.dispose();
+    _disposeProvider(provider);
 
     if (!mounted) return;
     setState(() {
       _testing = false;
       _statusMessage = ok
           ? 'Connected to ${_providerType.displayName}! Ready to sync directly.'
-          : 'Could not reach ${_providerType.displayName}. Check credentials or folder link.';
+          : 'Could not reach ${_providerType.displayName}. Sign in or check your folder connection.';
       _statusIsError = !ok;
     });
   }
@@ -201,7 +481,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
       _syncing = false;
       if (result == null) {
         _statusMessage =
-            'Enable Family Cloud and link a folder or provider first.';
+            'Enable Family Cloud and sign in or link a folder first.';
         _statusIsError = true;
       } else if (result.skippedDueToOffline) {
         _statusMessage = _wifiOnly
@@ -227,16 +507,13 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         cfg.bearerToken.trim().isNotEmpty;
 
     if (canAutoCreate) {
-      final provider = widget.providerFactory != null
-          ? widget.providerFactory!(cfg)
-          : FamilyCloudProviderFactory.create(cfg);
-
+      final provider = _createProvider(cfg);
       if (provider is ChildFolderCapableCloudProvider) {
         try {
           final created = await provider.createOrLinkChildFolder(
             profileId: profile.id,
             childName: profile.name,
-            accountEmailHint: _accountEmailController.text.trim(),
+            accountEmailHint: cfg.accountEmailHint,
           );
           if (!mounted) return;
           setState(() {
@@ -249,18 +526,71 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
           );
           return;
         } catch (_) {
-          // Fall through to manual link dialog if API token is missing or rejected.
+          // Fall through to manual link dialog if API call fails.
         } finally {
-          if (provider is GoogleDriveFamilyCloudProvider) provider.dispose();
-          if (provider is OneDriveFamilyCloudProvider) provider.dispose();
+          _disposeProvider(provider);
         }
       } else {
-        if (provider is WebDavFamilyCloudProvider) provider.dispose();
+        _disposeProvider(provider);
       }
     }
 
     if (!mounted) return;
     await _showLinkChildFolderDialog(profile);
+  }
+
+  Future<void> _showEmailShareDialog(
+    KidProfile profile,
+    ChildCloudFolderLink linked,
+  ) async {
+    final email = await showDialog<String>(
+      context: context,
+      builder: (_) => _ShareChildByEmailDialog(
+        childName: profile.name,
+        folderName: linked.folderName,
+        providerName: linked.provider.displayName,
+      ),
+    );
+    if (email == null || !mounted) return;
+
+    final cfg = _currentConfig();
+    final provider = _createProvider(cfg, childFolder: linked);
+    try {
+      if (provider is FamilyDriveProvisioningAndSharingProvider) {
+        final shareResult = await provider.shareChildFolderWithEmail(
+          folder: linked,
+          email: email,
+        );
+        if (!mounted) return;
+        setState(() {
+          _childFolders[profile.id] = shareResult.updatedFolder;
+        });
+        _commitSettings(message: shareResult.note);
+        return;
+      }
+
+      // Non-API provider fallback: record collaborator email & copy fallback link.
+      final updated = linked.withSharedEmail(email);
+      setState(() {
+        _childFolders[profile.id] = updated;
+      });
+      Clipboard.setData(ClipboardData(text: updated.buildShareMessage()));
+      _commitSettings(
+        message:
+            'Saved $email and copied fallback invite/deep link for ${profile.name}. Send it so they can join.',
+      );
+    } catch (err) {
+      if (!mounted) return;
+      final updated = linked.withSharedEmail(email);
+      Clipboard.setData(ClipboardData(text: updated.buildShareMessage()));
+      setState(() {
+        _statusMessage =
+            'Direct email share failed ($err). Copied fallback invite/deep link for ${profile.name} to clipboard.';
+        _statusIsError = true;
+      });
+    } finally {
+      _disposeProvider(provider);
+    }
   }
 
   Future<void> _showLinkChildFolderDialog(KidProfile profile) async {
@@ -276,7 +606,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         providerType: _providerType,
         existing: existing,
         defaultName: defaultName,
-        accountEmailHint: _accountEmailController.text.trim(),
+        accountEmailHint: _currentConfig().accountEmailHint,
       ),
     );
 
@@ -305,7 +635,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     Clipboard.setData(ClipboardData(text: message));
     setState(() {
       _statusMessage =
-          'Copied invite link & deep link for ${link.childName}! Remember to add the relative as an invited collaborator in ${_providerType.displayName}.';
+          'Copied fallback invite link & deep link for ${link.childName}!';
       _statusIsError = false;
     });
     ScaffoldMessenger.of(context).showSnackBar(
@@ -382,8 +712,11 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    const Icon(Icons.workspace_premium_rounded,
-                        color: Color(0xFF4F46E5), size: 32),
+                    const Icon(
+                      Icons.workspace_premium_rounded,
+                      color: Color(0xFF4F46E5),
+                      size: 32,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -456,7 +789,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Enable Family Cloud Sync'),
                     subtitle: const Text(
-                      'Pulls new family clips on Wi-Fi into Bucket 2',
+                      'Pulls new family clips on Wi-Fi into Your Family Offline Cards',
                     ),
                     value: _enabled,
                     onChanged: (v) {
@@ -488,86 +821,98 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (_providerType != FamilyCloudProviderType.webDav) ...[
-                    TextField(
-                      key: const ValueKey('cloud-account-email'),
-                      controller: _accountEmailController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: InputDecoration(
-                        labelText:
-                            'Managing Parent ${_providerType.displayName} Account',
-                        hintText: switch (_providerType) {
-                          FamilyCloudProviderType.googleDrive =>
-                            'parent@gmail.com',
-                          FamilyCloudProviderType.iCloudDrive =>
-                            'parent@icloud.com',
-                          FamilyCloudProviderType.oneDrive =>
-                            'parent@outlook.com',
-                          FamilyCloudProviderType.webDav => '',
-                        },
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
+
+                  if (_providerType == FamilyCloudProviderType.googleDrive) ...[
+                    _buildGoogleOAuthCard(),
                     const SizedBox(height: 12),
-                  ],
-                  if (_providerType == FamilyCloudProviderType.webDav ||
-                      _providerType == FamilyCloudProviderType.iCloudDrive) ...[
-                    TextField(
-                      key: const ValueKey('cloud-endpoint-url'),
-                      controller: _urlController,
-                      keyboardType: TextInputType.url,
-                      decoration: InputDecoration(
-                        labelText: _providerType ==
-                                FamilyCloudProviderType.iCloudDrive
-                            ? 'iCloud Drive Container / Folder Path'
-                            : 'WebDAV / Private HTTPS Folder URL',
-                        hintText: _providerType ==
-                                FamilyCloudProviderType.iCloudDrive
-                            ? '/iCloudDrive/YourTinySyllabus'
-                            : 'https://cloud.example.com/dav/yts_family/',
-                        border: const OutlineInputBorder(),
+                  ] else ...[
+                    if (_providerType != FamilyCloudProviderType.webDav) ...[
+                      TextField(
+                        key: const ValueKey('cloud-account-email'),
+                        controller: _accountEmailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: InputDecoration(
+                          labelText:
+                              'Managing Parent ${_providerType.displayName} Account',
+                          hintText: switch (_providerType) {
+                            FamilyCloudProviderType.iCloudDrive =>
+                              'parent@icloud.com',
+                            FamilyCloudProviderType.oneDrive =>
+                              'parent@outlook.com',
+                            FamilyCloudProviderType.googleDrive ||
+                            FamilyCloudProviderType.webDav =>
+                              '',
+                          },
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (_providerType == FamilyCloudProviderType.webDav) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _usernameController,
-                            decoration: const InputDecoration(
-                              labelText: 'Username (optional)',
-                              border: OutlineInputBorder(),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_providerType == FamilyCloudProviderType.webDav ||
+                        _providerType ==
+                            FamilyCloudProviderType.iCloudDrive) ...[
+                      TextField(
+                        key: const ValueKey('cloud-endpoint-url'),
+                        controller: _urlController,
+                        keyboardType: TextInputType.url,
+                        decoration: InputDecoration(
+                          labelText: _providerType ==
+                                  FamilyCloudProviderType.iCloudDrive
+                              ? 'iCloud Drive Container / Folder Path'
+                              : 'WebDAV / Private HTTPS Folder URL',
+                          hintText: _providerType ==
+                                  FamilyCloudProviderType.iCloudDrive
+                              ? '/iCloudDrive/YourTinySyllabus'
+                              : 'https://cloud.example.com/dav/yts_family/',
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_providerType == FamilyCloudProviderType.webDav) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _usernameController,
+                              decoration: const InputDecoration(
+                                labelText: 'Username (optional)',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _passwordController,
-                            obscureText: true,
-                            decoration: const InputDecoration(
-                              labelText: 'App Password',
-                              border: OutlineInputBorder(),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _passwordController,
+                              obscureText: true,
+                              decoration: const InputDecoration(
+                                labelText: 'App Password',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_providerType == FamilyCloudProviderType.webDav ||
+                        _providerType == FamilyCloudProviderType.oneDrive) ...[
+                      TextField(
+                        controller: _tokenController,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText:
+                              _providerType == FamilyCloudProviderType.webDav
+                                  ? 'Bearer Token (optional, instead of user/pass)'
+                                  : 'OneDrive Access Token (for direct API sync)',
+                          border: const OutlineInputBorder(),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
-                  TextField(
-                    controller: _tokenController,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: _providerType == FamilyCloudProviderType.webDav
-                          ? 'Bearer Token (optional, instead of user/pass)'
-                          : '${_providerType.displayName} Access Token (for direct API sync)',
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Sync on Wi-Fi Only'),
@@ -580,7 +925,9 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-Offload Bucket 2 When Near Cap'),
+                    title: const Text(
+                      'Auto-Offload Your Family Offline Cards When Near Cap',
+                    ),
                     subtitle: const Text(
                       'Safely removes oldest cloud-backed local cards so new family cards always fit',
                     ),
@@ -620,6 +967,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                     const SizedBox(height: 12),
                     Text(
                       _statusMessage!,
+                      key: const ValueKey('cloud-status-text'),
                       style: TextStyle(
                         fontWeight: FontWeight.w600,
                         color: _statusIsError
@@ -634,13 +982,29 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
           ),
 
           const SizedBox(height: 20),
-          const Text(
-            '2. Per-Child Profile Folders (Invite-Only)',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Text(
+                  '2. Per-Child Profile Folders (Invite-Only)',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (_providerType == FamilyCloudProviderType.googleDrive)
+                TextButton.icon(
+                  key: const ValueKey('cloud-discover-shared-btn'),
+                  onPressed: _discovering ? null : _discoverSharedChildFolders,
+                  icon: const Icon(Icons.folder_shared_rounded, size: 18),
+                  label: Text(
+                    _discovering ? 'Searching...' : 'Find Shared',
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 4),
           const Text(
-            'Create or link a dedicated folder per child (e.g. YourTinySyllabus - Leo). Share only with invited Google/Apple/Microsoft collaborator accounts — never public-write links.',
+            'Each child gets a dedicated invite-only folder (e.g. YourTinySyllabus - Leo). Share by collaborator email or send a fallback invite link — never public-write links.',
             style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
           ),
           const SizedBox(height: 8),
@@ -665,8 +1029,10 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                     children: [
                       Row(
                         children: [
-                          Text(profile.avatar,
-                              style: const TextStyle(fontSize: 24)),
+                          Text(
+                            profile.avatar,
+                            style: const TextStyle(fontSize: 24),
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -681,7 +1047,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                                 ),
                                 Text(
                                   linked != null
-                                      ? '${linked.folderName} · ${linked.provider.displayName} · Invite-Only'
+                                      ? '${linked.folderName} · ${linked.provider.displayName} · ${linked.isSharedWithMe ? 'Shared With You' : 'Invite-Only'}'
                                       : 'Suggested folder: $defaultFolderName',
                                   style: const TextStyle(
                                     fontSize: 12,
@@ -701,6 +1067,28 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                           ),
                         ],
                       ),
+                      if (linked != null &&
+                          linked.sharedWithEmails.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: linked.sharedWithEmails
+                              .map(
+                                (email) => Chip(
+                                  avatar: const Icon(
+                                    Icons.mail_outline_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    email,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
@@ -710,8 +1098,10 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                             key: ValueKey('link-child-folder-${profile.id}'),
                             onPressed: () =>
                                 _autoCreateOrLinkChildFolder(profile),
-                            icon: const Icon(Icons.create_new_folder_rounded,
-                                size: 18),
+                            icon: const Icon(
+                              Icons.create_new_folder_rounded,
+                              size: 18,
+                            ),
                             label: Text(
                               linked != null
                                   ? 'Change Folder'
@@ -720,11 +1110,20 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                           ),
                           if (linked != null) ...[
                             FilledButton.icon(
+                              key: ValueKey('email-share-child-${profile.id}'),
+                              onPressed: () =>
+                                  _showEmailShareDialog(profile, linked),
+                              icon: const Icon(
+                                Icons.mail_outline_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Invite by Email'),
+                            ),
+                            FilledButton.tonalIcon(
                               key: ValueKey('invite-contributor-${profile.id}'),
                               onPressed: () => _copyChildInvite(linked),
-                              icon: const Icon(Icons.person_add_alt_1_rounded,
-                                  size: 18),
-                              label: const Text('Invite Family Contributor'),
+                              icon: const Icon(Icons.link_rounded, size: 18),
+                              label: const Text('Copy Fallback Link'),
                             ),
                             IconButton(
                               tooltip: 'Share via WhatsApp / Messages / Email',
@@ -857,101 +1256,329 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
             ),
           ),
 
-          const SizedBox(height: 20),
-          const Text(
-            'WebDAV Legacy Invite & Contributor Mode',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('cloud-generate-invite-btn'),
-                    onPressed: _generateInvite,
-                    icon: const Icon(Icons.qr_code_2_rounded),
-                    label: const Text('Generate WebDAV Family Invite Link'),
-                  ),
-                  if (_generatedInvite != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(10),
+          if (_providerType == FamilyCloudProviderType.webDav ||
+              widget.onOpenContributorJoin != null) ...[
+            const SizedBox(height: 20),
+            const Text(
+              'WebDAV Invite & Contributor Mode',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_providerType == FamilyCloudProviderType.webDav) ...[
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('cloud-generate-invite-btn'),
+                        onPressed: _generateInvite,
+                        icon: const Icon(Icons.qr_code_2_rounded),
+                        label: const Text('Generate WebDAV Family Invite Link'),
                       ),
-                      child: SelectableText(
-                        _generatedInvite!,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: _generatedInvite!),
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Family Invite copied!'),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.copy_rounded),
-                            label: const Text('Copy Invite'),
+                      if (_generatedInvite != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: SelectableText(
+                            _generatedInvite!,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: () {
-                              SharePlus.instance.share(
-                                ShareParams(
-                                  text:
-                                      'Join our Your Tiny Syllabus family folder (free for contributors):\n$_generatedInvite',
-                                  subject: 'Your Tiny Syllabus Family Invite',
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.share_rounded),
-                            label: const Text('Share'),
-                          ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: _generatedInvite!),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Family Invite copied!'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_rounded),
+                                label: const Text('Copy Invite'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () {
+                                  SharePlus.instance.share(
+                                    ShareParams(
+                                      text:
+                                          'Join our Your Tiny Syllabus family folder (free for contributors):\n$_generatedInvite',
+                                      subject:
+                                          'Your Tiny Syllabus Family Invite',
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.share_rounded),
+                                label: const Text('Share'),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
+                    ],
+                    if (widget.onOpenContributorJoin != null) ...[
+                      if (_providerType == FamilyCloudProviderType.webDav)
+                        const Divider(height: 28),
+                      OutlinedButton.icon(
+                        key: const ValueKey('cloud-join-contributor-btn'),
+                        onPressed: widget.onOpenContributorJoin,
+                        icon: const Icon(Icons.group_add_rounded),
+                        label: const Text('Switch to Invited Member Mode'),
+                      ),
+                    ],
                   ],
-                  if (widget.onOpenContributorJoin != null) ...[
-                    const Divider(height: 28),
-                    OutlinedButton.icon(
-                      key: const ValueKey('cloud-join-contributor-btn'),
-                      onPressed: widget.onOpenContributorJoin,
-                      icon: const Icon(Icons.group_add_rounded),
-                      label: const Text('Switch to Invited Member Mode'),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGoogleOAuthCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _isGoogleConnected
+                    ? Icons.verified_rounded
+                    : Icons.account_circle_outlined,
+                color: _isGoogleConnected
+                    ? const Color(0xFF15803D)
+                    : const Color(0xFF4F46E5),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isGoogleConnected
+                          ? (_googleEmail.isNotEmpty
+                              ? 'Connected: $_googleEmail'
+                              : 'Connected to Google Drive')
+                          : 'Connect with Google OAuth',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (_rootFolderName.isNotEmpty)
+                      Text(
+                        'Root folder: $_rootFolderName',
+                        key: const ValueKey('google-root-folder-text'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: 10),
+          // Clear Permission & Scope Notes
+          Container(
+            key: const ValueKey('google-oauth-scope-notes'),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Permissions & Scopes Requested',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                    color: Color(0xFF312E81),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...GoogleDriveOAuthConfig.scopeNotes.map(
+                  (note) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${note.title}: ${note.description}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (!_isGoogleConnected)
+            FilledButton.icon(
+              key: const ValueKey('google-oauth-signin-btn'),
+              onPressed: _signingIn ? null : _signInWithGoogleAndProvision,
+              icon: _signingIn
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.login_rounded),
+              label: Text(
+                _signingIn
+                    ? 'Signing in & setting up folders...'
+                    : 'Sign in with Google',
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey('google-oauth-provision-btn'),
+                  onPressed: _signingIn
+                      ? null
+                      : () => _provisionGoogleFamilyFolders(),
+                  icon: const Icon(Icons.create_new_folder_rounded, size: 18),
+                  label: const Text('Sync / Provision Folders'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('google-oauth-signout-btn'),
+                  onPressed: _signOutGoogle,
+                  icon: const Icon(Icons.logout_rounded, size: 18),
+                  label: const Text('Sign Out'),
+                ),
+              ],
+            ),
         ],
       ),
     );
   }
 }
 
+/// Modal dialog for inviting a collaborator to a child's folder by email.
+class _ShareChildByEmailDialog extends StatefulWidget {
+  const _ShareChildByEmailDialog({
+    required this.childName,
+    required this.folderName,
+    required this.providerName,
+  });
+
+  final String childName;
+  final String folderName;
+  final String providerName;
+
+  @override
+  State<_ShareChildByEmailDialog> createState() =>
+      _ShareChildByEmailDialogState();
+}
+
+class _ShareChildByEmailDialogState extends State<_ShareChildByEmailDialog> {
+  final TextEditingController _emailCtrl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Invite Collaborator for ${widget.childName}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Grants invite-only collaborator access on "${widget.folderName}" (${widget.providerName}). Never creates public-write links.',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('email-share-input'),
+              controller: _emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Family member Google email',
+                hintText: 'grandma@gmail.com',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  color: Color(0xFFDC2626),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('email-share-submit-btn'),
+          onPressed: () {
+            try {
+              final normalized = ChildCloudFolderLink.validateCollaboratorEmail(
+                _emailCtrl.text,
+              );
+              Navigator.of(context).pop(normalized);
+            } on FormatException catch (err) {
+              setState(() => _error = err.message);
+            }
+          },
+          child: const Text('Send Invite'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Modal dialog for linking a child's invite-only Family Cloud folder.
-///
-/// Owns its [TextEditingController] instances so they stay valid throughout
-/// the dialog pop transition animation and dispose cleanly with the State.
 class _LinkChildFolderDialog extends StatefulWidget {
   const _LinkChildFolderDialog({
     required this.profile,

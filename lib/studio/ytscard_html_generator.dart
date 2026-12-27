@@ -36,13 +36,21 @@ class YtsCardHtmlGenerator {
       let ctx = null;
       let musicTimer = null;
       let musicGain = null;
+      let sfxGain = null;
       let activeMusicId = null;
       let musicStep = 0;
+      const activeMusicNodes = new Set();
+      const activeSfxNodes = new Set();
 
       function ensureCtx() {
         if (!ctx) {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (AC) ctx = new AC();
+        }
+        if (ctx && !sfxGain) {
+          sfxGain = ctx.createGain();
+          sfxGain.gain.value = 1.0;
+          sfxGain.connect(ctx.destination);
         }
         if (ctx && ctx.state === 'suspended') {
           ctx.resume().catch(() => {});
@@ -50,85 +58,107 @@ class YtsCardHtmlGenerator {
         return ctx;
       }
 
-      function tone(freq, dur, type = 'sine', vol = 0.25, delay = 0, endFreq = null) {
+      function withRunningCtx(fn) {
         const c = ensureCtx();
         if (!c) return;
-        const now = c.currentTime + delay;
-        const osc = c.createOscillator();
-        const gain = c.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, now);
-        if (endFreq !== null) {
-          osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+        if (c.state === 'suspended') {
+          c.resume().then(() => {
+            if (ctx === c && c.state === 'running') fn(c);
+          }).catch(() => {});
+        } else {
+          fn(c);
         }
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(vol, now + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-        osc.connect(gain);
-        gain.connect(c.destination);
-        osc.start(now);
-        osc.stop(now + dur + 0.02);
+      }
+
+      function trackNode(set, node) {
+        set.add(node);
+        node.onended = () => {
+          set.delete(node);
+          try { node.disconnect(); } catch (_) {}
+        };
+      }
+
+      function tone(freq, dur, type = 'sine', vol = 0.25, delay = 0, endFreq = null) {
+        withRunningCtx((c) => {
+          const now = c.currentTime + delay;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          if (endFreq !== null) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+          }
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(vol, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          osc.connect(gain);
+          gain.connect(sfxGain || c.destination);
+          trackNode(activeSfxNodes, osc);
+          osc.start(now);
+          osc.stop(now + dur + 0.02);
+        });
       }
 
       function noiseBurst(dur, vol = 0.18, delay = 0, highpass = 800) {
-        const c = ensureCtx();
-        if (!c) return;
-        const bufferSize = Math.max(1, Math.floor(c.sampleRate * dur));
-        const buffer = c.createBuffer(1, bufferSize, c.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-          data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-        }
-        const src = c.createBufferSource();
-        src.buffer = buffer;
-        const filter = c.createBiquadFilter();
-        filter.type = 'highpass';
-        filter.frequency.value = highpass;
-        const gain = c.createGain();
-        gain.gain.value = vol;
-        src.connect(filter);
-        filter.connect(gain);
-        gain.connect(c.destination);
-        src.start(c.currentTime + delay);
+        withRunningCtx((c) => {
+          const bufferSize = Math.max(1, Math.floor(c.sampleRate * dur));
+          const buffer = c.createBuffer(1, bufferSize, c.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+          }
+          const src = c.createBufferSource();
+          src.buffer = buffer;
+          const filter = c.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.value = highpass;
+          const gain = c.createGain();
+          gain.gain.value = vol;
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(sfxGain || c.destination);
+          trackNode(activeSfxNodes, src);
+          src.start(c.currentTime + delay);
+        });
       }
 
       function playSfx(id) {
         if (!id) return;
         switch (id) {
           case 'boing':
-            tone(180, 0.38, 'sine', 0.32, 0, 620);
-            tone(320, 0.28, 'triangle', 0.18, 0.08, 220);
+            tone(180, 0.38, 'sine', 0.36, 0, 620);
+            tone(320, 0.28, 'triangle', 0.20, 0.08, 220);
             break;
           case 'giggle':
-            tone(540, 0.09, 'sine', 0.25, 0.00, 680);
-            tone(660, 0.09, 'sine', 0.25, 0.10, 820);
-            tone(580, 0.10, 'sine', 0.25, 0.21, 760);
-            tone(720, 0.12, 'sine', 0.22, 0.33, 940);
+            tone(540, 0.09, 'sine', 0.28, 0.00, 680);
+            tone(660, 0.09, 'sine', 0.28, 0.10, 820);
+            tone(580, 0.10, 'sine', 0.28, 0.21, 760);
+            tone(720, 0.12, 'sine', 0.25, 0.33, 940);
             break;
           case 'bark':
-            tone(290, 0.11, 'sawtooth', 0.22, 0.0, 140);
-            noiseBurst(0.08, 0.14, 0.01, 600);
-            tone(310, 0.13, 'sawtooth', 0.22, 0.16, 150);
+            tone(290, 0.11, 'sawtooth', 0.24, 0.0, 140);
+            noiseBurst(0.08, 0.16, 0.01, 600);
+            tone(310, 0.13, 'sawtooth', 0.24, 0.16, 150);
             break;
           case 'trumpet':
-            tone(523.25, 0.14, 'sawtooth', 0.18, 0.00);
-            tone(659.25, 0.14, 'sawtooth', 0.18, 0.13);
-            tone(783.99, 0.30, 'sawtooth', 0.22, 0.26);
+            tone(523.25, 0.14, 'sawtooth', 0.20, 0.00);
+            tone(659.25, 0.14, 'sawtooth', 0.20, 0.13);
+            tone(783.99, 0.30, 'sawtooth', 0.24, 0.26);
             break;
           case 'pop':
-            tone(260, 0.08, 'sine', 0.35, 0.0, 880);
+            tone(260, 0.08, 'sine', 0.38, 0.0, 880);
             break;
           case 'applause':
             for (let i = 0; i < 6; i++) {
-              noiseBurst(0.07, 0.15, i * 0.075, 1100);
+              noiseBurst(0.07, 0.18, i * 0.075, 1100);
             }
             break;
           case 'whoosh':
-            noiseBurst(0.32, 0.22, 0.0, 400);
-            tone(420, 0.28, 'sine', 0.12, 0.0, 110);
+            noiseBurst(0.32, 0.24, 0.0, 400);
+            tone(420, 0.28, 'sine', 0.15, 0.0, 110);
             break;
           default:
-            tone(520, 0.15, 'sine', 0.25, 0, 740);
+            tone(520, 0.15, 'sine', 0.28, 0, 740);
         }
       }
 
@@ -151,8 +181,12 @@ class YtsCardHtmlGenerator {
         musicGain.gain.value = Math.max(0.02, Math.min(0.4, volume * 0.25));
         musicGain.connect(c.destination);
 
-        musicTimer = setInterval(() => {
-          if (!ctx || ctx.state !== 'running') return;
+        const scheduleNote = () => {
+          if (!ctx || !musicGain || activeMusicId !== trackId) return;
+          if (ctx.state !== 'running') {
+            ctx.resume().catch(() => {});
+            return;
+          }
           const freq = pat.notes[musicStep % pat.notes.length];
           musicStep++;
           const now = ctx.currentTime;
@@ -165,9 +199,13 @@ class YtsCardHtmlGenerator {
           env.gain.exponentialRampToValueAtTime(0.001, now + pat.tempoMs / 1100);
           osc.connect(env);
           env.connect(musicGain);
+          trackNode(activeMusicNodes, osc);
           osc.start(now);
           osc.stop(now + pat.tempoMs / 1000);
-        }, pat.tempoMs);
+        };
+
+        scheduleNote();
+        musicTimer = setInterval(scheduleNote, pat.tempoMs);
       }
 
       function stopMusic() {
@@ -176,13 +214,53 @@ class YtsCardHtmlGenerator {
           musicTimer = null;
         }
         activeMusicId = null;
+        activeMusicNodes.forEach((node) => {
+          try { node.stop(); } catch (_) {}
+          try { node.disconnect(); } catch (_) {}
+        });
+        activeMusicNodes.clear();
+        if (musicGain) {
+          try { musicGain.disconnect(); } catch (_) {}
+          musicGain = null;
+        }
+      }
+
+      function stopSfx() {
+        activeSfxNodes.forEach((node) => {
+          try { node.stop(); } catch (_) {}
+          try { node.disconnect(); } catch (_) {}
+        });
+        activeSfxNodes.clear();
       }
 
       function pauseAll() {
         stopMusic();
+        stopSfx();
+        if (ctx && ctx.state === 'running') {
+          ctx.suspend().catch(() => {});
+        }
       }
 
-      return { playSfx, startMusic, stopMusic, pauseAll, ensureCtx, get activeMusicId() { return activeMusicId; } };
+      function dispose() {
+        pauseAll();
+        if (ctx) {
+          try { ctx.close(); } catch (_) {}
+          ctx = null;
+          sfxGain = null;
+        }
+      }
+
+      return {
+        playSfx,
+        startMusic,
+        stopMusic,
+        stopSfx,
+        pauseAll,
+        dispose,
+        ensureCtx,
+        withRunningCtx,
+        get activeMusicId() { return activeMusicId; },
+      };
     })();
 
     function postBridge(type, extra = {}) {
@@ -199,7 +277,7 @@ class YtsCardHtmlGenerator {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <title>$escapedTitle</title>
 <style>
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -209,8 +287,13 @@ class YtsCardHtmlGenerator {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   #stage {
-    position: relative; width: 100%; height: 100%;
-    overflow: hidden; background: #111827;
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
+    bottom: env(safe-area-inset-bottom, 0px);
+    left: env(safe-area-inset-left, 0px);
+    overflow: hidden;
+    background: #111827;
   }
   #photo-wrap {
     position: absolute; inset: 0;
@@ -232,6 +315,11 @@ class YtsCardHtmlGenerator {
     z-index: 20; max-width: 84%; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  #stickers-layer, #hotspots-layer {
+    position: absolute; inset: 0; pointer-events: none;
+  }
+  #hotspots-layer { z-index: 15; }
+  #stickers-layer { z-index: 12; }
   .sticker {
     position: absolute; transform: translate(-50%, -50%);
     font-size: 56px; line-height: 1; pointer-events: none;
@@ -245,7 +333,7 @@ class YtsCardHtmlGenerator {
     background: radial-gradient(circle, rgba(250, 204, 21, 0.35) 0%, rgba(250, 204, 21, 0.08) 70%);
     box-shadow: 0 0 0 6px rgba(250, 204, 21, 0.25), 0 0 24px rgba(250, 204, 21, 0.7);
     animation: pulseRing 2.2s ease-in-out infinite;
-    cursor: pointer; z-index: 15;
+    cursor: pointer; z-index: 15; pointer-events: auto;
     display: flex; align-items: center; justify-content: center;
     -webkit-tap-highlight-color: transparent;
   }
@@ -296,36 +384,114 @@ class YtsCardHtmlGenerator {
   const CONFIG = $safeConfigJson;
   $_sharedAudioEngineJs
 
+  const stageEl = document.getElementById('stage');
   const photoEl = document.getElementById('photo');
   const titlePill = document.getElementById('title-pill');
   const stickersLayer = document.getElementById('stickers-layer');
   const hotspotsLayer = document.getElementById('hotspots-layer');
   const activeAudios = new Set();
+  const activeVoiceSources = new Set();
+  const decodedBufferCache = new Map();
 
   function stopAllClips() {
-    activeAudios.forEach((a) => { try { a.pause(); a.currentTime = 0; } catch (_) {} });
+    activeAudios.forEach((a) => {
+      try {
+        a.pause();
+        a.currentTime = 0;
+        a.removeAttribute('src');
+        a.load();
+      } catch (_) {}
+    });
     activeAudios.clear();
+    activeVoiceSources.forEach((src) => {
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+    });
+    activeVoiceSources.clear();
     AudioEngine.pauseAll();
+  }
+
+  function playViaWebAudio(resolvedUrl) {
+    const c = AudioEngine.ensureCtx();
+    if (!c || typeof fetch !== 'function') return;
+    const playBuf = (decoded) => {
+      AudioEngine.withRunningCtx((ctx) => {
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        activeVoiceSources.add(src);
+        src.onended = () => {
+          activeVoiceSources.delete(src);
+          try { src.disconnect(); } catch (_) {}
+        };
+        src.start(0);
+      });
+    };
+    if (decodedBufferCache.has(resolvedUrl)) {
+      playBuf(decodedBufferCache.get(resolvedUrl));
+      return;
+    }
+    fetch(resolvedUrl)
+      .then((res) => res.arrayBuffer())
+      .then((arr) => c.decodeAudioData(arr.slice(0)))
+      .then((decoded) => {
+        decodedBufferCache.set(resolvedUrl, decoded);
+        playBuf(decoded);
+      })
+      .catch(() => {});
   }
 
   function playClip(src) {
     if (!src) return;
     stopAllClips();
-    const audio = new Audio(src);
+    AudioEngine.ensureCtx();
+    let resolvedUrl = src;
+    try {
+      resolvedUrl = new URL(src, window.location.href).href;
+    } catch (_) {}
+    const audio = new Audio();
+    audio.preload = 'auto';
     audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
+    audio.setAttribute('webkit-playsinline', '');
+    audio.volume = 1.0;
+    audio.src = resolvedUrl;
     activeAudios.add(audio);
-    audio.addEventListener('ended', () => activeAudios.delete(audio));
-    audio.play().catch(() => {});
+    const cleanup = () => {
+      activeAudios.delete(audio);
+      try { audio.removeAttribute('src'); } catch (_) {}
+    };
+    audio.addEventListener('ended', cleanup);
+    audio.addEventListener('error', () => {
+      cleanup();
+      playViaWebAudio(resolvedUrl);
+    });
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        cleanup();
+        playViaWebAudio(resolvedUrl);
+      });
+    }
   }
 
-  // Configure photo & crop/rotation
+  // Configure photo & crop/rotation with orientation-safe 90/270 framing
   photoEl.src = CONFIG.media_file;
   const crop = CONFIG.crop || {};
   photoEl.style.objectFit = crop.fit_mode === 'contain' ? 'contain' : 'cover';
   const turns = ((crop.rotation_quarter_turns || 0) % 4 + 4) % 4;
-  if (turns !== 0) {
-    photoEl.style.transform = 'rotate(' + (turns * 90) + 'deg)';
+  function updatePhotoTransform() {
+    const rect = stageEl.getBoundingClientRect();
+    if (turns === 1 || turns === 3) {
+      photoEl.style.width = Math.max(1, rect.height) + 'px';
+      photoEl.style.height = Math.max(1, rect.width) + 'px';
+    } else {
+      photoEl.style.width = '100%';
+      photoEl.style.height = '100%';
+    }
+    photoEl.style.transform = turns !== 0 ? ('rotate(' + (turns * 90) + 'deg)') : 'none';
   }
+  updatePhotoTransform();
 
   if (CONFIG.title && CONFIG.title.trim().length > 0) {
     titlePill.textContent = CONFIG.title;
@@ -352,17 +518,25 @@ class YtsCardHtmlGenerator {
     stickersLayer.appendChild(el);
   });
 
-  // Render interactive tap-zone hotspots
+  // Render interactive tap-zone hotspots aligned to #stage normalized coordinates
+  const hotspotButtons = [];
+  function layoutHotspots() {
+    const rect = stageEl.getBoundingClientRect();
+    const shortest = Math.max(1, Math.min(rect.width, rect.height));
+    hotspotButtons.forEach(({ btn, h }) => {
+      const diameterPx = Math.max(40, Math.min(shortest * 0.44, (h.radius || 0.09) * 2 * shortest));
+      btn.style.left = (h.x * 100) + '%';
+      btn.style.top = (h.y * 100) + '%';
+      btn.style.width = diameterPx + 'px';
+      btn.style.height = diameterPx + 'px';
+    });
+  }
+
   (CONFIG.hotspots || []).forEach((h) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'hotspot';
     btn.setAttribute('aria-label', h.label || 'Sound hotspot');
-    const sizePct = Math.max(8, Math.min(44, (h.radius || 0.09) * 200));
-    btn.style.left = (h.x * 100) + '%';
-    btn.style.top = (h.y * 100) + '%';
-    btn.style.width = sizePct + 'vmin';
-    btn.style.height = sizePct + 'vmin';
     if (h.label) {
       const span = document.createElement('span');
       span.className = 'hotspot-label';
@@ -384,9 +558,12 @@ class YtsCardHtmlGenerator {
       }
     });
     hotspotsLayer.appendChild(btn);
+    hotspotButtons.push({ btn, h });
   });
+  layoutHotspots();
 
-  // Optional Peekaboo rub/tap-to-reveal overlay
+  // Optional Peekaboo / Hide-and-Find rub-to-reveal overlay with DPR + safe-area
+  // + orientation-preserving normalized coordinate mapping.
   if (CONFIG.peekaboo_enabled) {
     const canvas = document.getElementById('peekaboo-canvas');
     const hint = document.getElementById('peekaboo-hint');
@@ -396,10 +573,59 @@ class YtsCardHtmlGenerator {
     let rubbing = false;
     let revealed = false;
     let strokeCount = 0;
+    let lastNorm = null;
+    const wipeStrokes = [];
+    const coveredCells = new Set();
+    const revealedTargets = new Set();
+
+    function getStageRect() {
+      return canvas.getBoundingClientRect();
+    }
+
+    function mapPointerToNormalized(clientX, clientY) {
+      const rect = getStageRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      return { nx, ny, rect };
+    }
+
+    function computeBrushRadiusPx(rect) {
+      const cssRadius = Math.max(42, Math.min(rect.width, rect.height) * 0.12);
+      const scaleX = canvas.width / Math.max(1, rect.width);
+      const scaleY = canvas.height / Math.max(1, rect.height);
+      return cssRadius * ((scaleX + scaleY) * 0.5);
+    }
+
+    function paintEraseSegment(fromNorm, toNorm, rect) {
+      const radiusPx = computeBrushRadiusPx(rect);
+      const x1 = fromNorm.nx * canvas.width;
+      const y1 = fromNorm.ny * canvas.height;
+      const x2 = toNorm.nx * canvas.width;
+      const y2 = toNorm.ny * canvas.height;
+      c2d.save();
+      c2d.globalCompositeOperation = 'destination-out';
+      c2d.lineCap = 'round';
+      c2d.lineJoin = 'round';
+      c2d.strokeStyle = 'rgba(0,0,0,1)';
+      c2d.fillStyle = 'rgba(0,0,0,1)';
+      c2d.lineWidth = radiusPx * 2;
+      c2d.beginPath();
+      c2d.moveTo(x1, y1);
+      c2d.lineTo(x2, y2);
+      c2d.stroke();
+      c2d.beginPath();
+      c2d.arc(x2, y2, radiusPx, 0, Math.PI * 2);
+      c2d.fill();
+      c2d.restore();
+    }
 
     function drawClouds() {
-      const w = canvas.width = window.innerWidth;
-      const h = canvas.height = window.innerHeight;
+      const rect = getStageRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const w = canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      const h = canvas.height = Math.max(1, Math.round(rect.height * dpr));
       c2d.globalCompositeOperation = 'source-over';
       const grad = c2d.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, '#BAE6FD');
@@ -407,32 +633,57 @@ class YtsCardHtmlGenerator {
       c2d.fillStyle = grad;
       c2d.fillRect(0, 0, w, h);
 
-      // Playful clouds & bubbles
+      // Playful clouds & bubbles scaled with canvas backing store
       for (let i = 0; i < 18; i++) {
         const cx = ((i * 97) % 100) / 100 * w;
         const cy = ((i * 61) % 100) / 100 * h;
-        const r = 34 + (i % 4) * 18;
+        const r = (34 + (i % 4) * 18) * dpr;
         c2d.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.65)';
         c2d.beginPath();
         c2d.arc(cx, cy, r, 0, Math.PI * 2);
         c2d.fill();
       }
+
+      // Replay normalized wipe strokes so orientation/resize preserves exact alignment
+      for (const seg of wipeStrokes) {
+        paintEraseSegment(seg.from, seg.to, rect);
+      }
     }
 
-    function eraseAt(clientX, clientY) {
+    function checkTargetsAt(norm, rect) {
+      const cssRadius = Math.max(42, Math.min(rect.width, rect.height) * 0.12);
+      const shortest = Math.min(rect.width, rect.height);
+      (CONFIG.hotspots || []).forEach((h) => {
+        if (revealedTargets.has(h.id)) return;
+        const dx = (norm.nx - h.x) * rect.width;
+        const dy = (norm.ny - h.y) * rect.height;
+        const targetRadius = (h.radius || 0.09) * shortest;
+        if (Math.hypot(dx, dy) <= cssRadius + targetRadius) {
+          revealedTargets.add(h.id);
+        }
+      });
+    }
+
+    function eraseAt(clientX, clientY, isStart) {
       if (revealed) return;
-      const rect = canvas.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
-      c2d.globalCompositeOperation = 'destination-out';
-      c2d.beginPath();
-      c2d.arc(x, y, Math.max(46, Math.min(rect.width, rect.height) * 0.12), 0, Math.PI * 2);
-      c2d.fill();
+      const mapped = mapPointerToNormalized(clientX, clientY);
+      if (!mapped) return;
+      const cur = { nx: mapped.nx, ny: mapped.ny };
+      const from = (!isStart && lastNorm) ? lastNorm : cur;
+      wipeStrokes.push({ from, to: cur });
+      lastNorm = cur;
+      paintEraseSegment(from, cur, mapped.rect);
+      const gx = Math.min(7, Math.floor(cur.nx * 8));
+      const gy = Math.min(7, Math.floor(cur.ny * 8));
+      coveredCells.add(gx + ',' + gy);
+      checkTargetsAt(cur, mapped.rect);
       strokeCount++;
       if (strokeCount % 6 === 0) {
         AudioEngine.playSfx('pop');
       }
-      if (strokeCount >= 22) {
+      const totalTargets = (CONFIG.hotspots || []).length;
+      const allTargetsWiped = totalTargets > 0 && revealedTargets.size >= totalTargets && coveredCells.size >= 8;
+      if (strokeCount >= 22 || coveredCells.size >= 24 || allTargetsWiped) {
         finishPeekaboo();
       }
     }
@@ -441,6 +692,7 @@ class YtsCardHtmlGenerator {
       if (revealed) return;
       revealed = true;
       rubbing = false;
+      lastNorm = null;
       postBridge('unlock_swipe');
       postBridge('complete');
       AudioEngine.playSfx('giggle');
@@ -455,24 +707,50 @@ class YtsCardHtmlGenerator {
     canvas.addEventListener('pointerdown', (e) => {
       if (revealed) return;
       rubbing = true;
+      lastNorm = null;
+      AudioEngine.ensureCtx();
       postBridge('interaction');
       postBridge('lock_swipe');
       canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
-      eraseAt(e.clientX, e.clientY);
+      eraseAt(e.clientX, e.clientY, true);
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!rubbing || revealed) return;
-      eraseAt(e.clientX, e.clientY);
+      eraseAt(e.clientX, e.clientY, false);
     });
     function endRub() {
       if (!rubbing) return;
       rubbing = false;
+      lastNorm = null;
       postBridge('unlock_swipe');
     }
     canvas.addEventListener('pointerup', endRub);
     canvas.addEventListener('pointercancel', endRub);
-    window.addEventListener('resize', () => { if (!revealed) drawClouds(); });
+
+    const handleLayoutSync = () => {
+      updatePhotoTransform();
+      layoutHotspots();
+      if (!revealed) drawClouds();
+    };
+    window.addEventListener('resize', handleLayoutSync);
+    window.addEventListener('orientationchange', handleLayoutSync);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', handleLayoutSync);
+    }
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(handleLayoutSync).observe(stageEl);
+    }
     drawClouds();
+  } else {
+    const handlePhotoLayout = () => {
+      updatePhotoTransform();
+      layoutHotspots();
+    };
+    window.addEventListener('resize', handlePhotoLayout);
+    window.addEventListener('orientationchange', handlePhotoLayout);
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(handlePhotoLayout).observe(stageEl);
+    }
   }
 
   window.ytsOnActive = function() {
@@ -485,6 +763,14 @@ class YtsCardHtmlGenerator {
     postBridge('unlock_swipe');
   };
   window.addEventListener('yts:pause', stopAllClips);
+  window.addEventListener('pagehide', window.ytsOnInactive);
+  window.addEventListener('beforeunload', () => {
+    stopAllClips();
+    AudioEngine.dispose();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) window.ytsOnInactive();
+  });
   window.addEventListener('yts:idle', (e) => {
     if (e && e.detail && e.detail.state === 'asleep') {
       window.ytsOnInactive();
@@ -501,7 +787,7 @@ class YtsCardHtmlGenerator {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <title>$escapedTitle</title>
 <style>
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
@@ -511,7 +797,11 @@ class YtsCardHtmlGenerator {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   #stage {
-    position: relative; width: 100%; height: 100%;
+    position: fixed;
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
+    bottom: env(safe-area-inset-bottom, 0px);
+    left: env(safe-area-inset-left, 0px);
     display: flex; align-items: center; justify-content: center;
     background: #0B0D12;
   }
@@ -563,6 +853,8 @@ class YtsCardHtmlGenerator {
   let isActive = true;
   let firedSfxIds = new Set();
   let reportedComplete = false;
+  let lastTickMs = startSec * 1000;
+  let rafId = null;
 
   if (CONFIG.title && CONFIG.title.trim().length > 0) {
     titlePill.textContent = CONFIG.title;
@@ -572,9 +864,48 @@ class YtsCardHtmlGenerator {
   video.src = CONFIG.media_file;
   video.muted = muted;
 
+  function cancelSfxLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function triggerSfxUpTo(curMs) {
+    if (curMs < lastTickMs - 200) {
+      firedSfxIds.clear();
+      lastTickMs = curMs;
+    }
+    for (const ev of sfxEvents) {
+      if (!firedSfxIds.has(ev.id) && curMs >= ev.timestamp_ms && lastTickMs - 150 <= ev.timestamp_ms) {
+        firedSfxIds.add(ev.id);
+        AudioEngine.playSfx(ev.sfx_id);
+      }
+    }
+    lastTickMs = curMs;
+  }
+
+  function sfxTickLoop() {
+    if (!isActive || video.paused || video.ended) {
+      rafId = null;
+      return;
+    }
+    triggerSfxUpTo(video.currentTime * 1000);
+    rafId = requestAnimationFrame(sfxTickLoop);
+  }
+
+  function startSfxLoop() {
+    cancelSfxLoop();
+    if (sfxEvents.length > 0 && isActive) {
+      rafId = requestAnimationFrame(sfxTickLoop);
+    }
+  }
+
   function seekToStartAndPlay() {
     firedSfxIds.clear();
+    lastTickMs = startSec * 1000;
     replayBtn.style.display = 'none';
+    AudioEngine.ensureCtx();
     try {
       if (Math.abs(video.currentTime - startSec) > 0.08) {
         video.currentTime = startSec;
@@ -584,9 +915,11 @@ class YtsCardHtmlGenerator {
     if (musicTrackId) {
       AudioEngine.startMusic(musicTrackId, musicVolume);
     }
+    startSfxLoop();
   }
 
   function pausePlayback() {
+    cancelSfxLoop();
     try { video.pause(); } catch (_) {}
     AudioEngine.pauseAll();
   }
@@ -598,14 +931,22 @@ class YtsCardHtmlGenerator {
     }
   });
 
-  video.addEventListener('timeupdate', () => {
-    const curMs = video.currentTime * 1000;
-    for (const ev of sfxEvents) {
-      if (!firedSfxIds.has(ev.id) && curMs >= ev.timestamp_ms && curMs < ev.timestamp_ms + 450) {
-        firedSfxIds.add(ev.id);
-        AudioEngine.playSfx(ev.sfx_id);
-      }
+  video.addEventListener('play', () => {
+    if (!isActive) {
+      pausePlayback();
+      return;
     }
+    AudioEngine.ensureCtx();
+    if (musicTrackId && AudioEngine.activeMusicId !== musicTrackId) {
+      AudioEngine.startMusic(musicTrackId, musicVolume);
+    }
+    startSfxLoop();
+  });
+
+  video.addEventListener('timeupdate', () => {
+    if (!isActive) return;
+    const curMs = video.currentTime * 1000;
+    triggerSfxUpTo(curMs);
     if (endSec !== null && video.currentTime >= endSec) {
       if (!reportedComplete) {
         reportedComplete = true;
@@ -613,11 +954,11 @@ class YtsCardHtmlGenerator {
       }
       if (loopClip) {
         firedSfxIds.clear();
+        lastTickMs = startSec * 1000;
         video.currentTime = startSec;
         video.play().catch(() => {});
       } else {
-        video.pause();
-        AudioEngine.stopMusic();
+        pausePlayback();
         replayBtn.style.display = 'block';
       }
     }
@@ -628,10 +969,10 @@ class YtsCardHtmlGenerator {
       reportedComplete = true;
       postBridge('complete');
     }
-    if (loopClip) {
+    if (loopClip && isActive) {
       seekToStartAndPlay();
     } else {
-      AudioEngine.stopMusic();
+      pausePlayback();
       replayBtn.style.display = 'block';
     }
   });
@@ -659,6 +1000,15 @@ class YtsCardHtmlGenerator {
     pausePlayback();
   };
   window.addEventListener('yts:pause', pausePlayback);
+  window.addEventListener('pagehide', window.ytsOnInactive);
+  window.addEventListener('beforeunload', () => {
+    isActive = false;
+    pausePlayback();
+    AudioEngine.dispose();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) window.ytsOnInactive();
+  });
   window.addEventListener('yts:idle', (e) => {
     if (e && e.detail && e.detail.state === 'asleep') {
       window.ytsOnInactive();

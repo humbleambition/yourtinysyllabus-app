@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:your_tiny_syllabus/engine/presentation_engine.dart';
 import 'package:your_tiny_syllabus/models/kid_profile.dart';
 import 'package:your_tiny_syllabus/models/learning_card.dart';
@@ -11,11 +14,25 @@ import 'package:your_tiny_syllabus/models/parent_studio_card.dart';
 import 'package:your_tiny_syllabus/services/family_cloud/cloud_drive_providers.dart';
 import 'package:your_tiny_syllabus/services/family_cloud/family_cloud_models.dart';
 import 'package:your_tiny_syllabus/services/family_cloud/family_cloud_sync_service.dart';
+import 'package:your_tiny_syllabus/services/family_cloud/google_drive_oauth_service.dart';
 import 'package:your_tiny_syllabus/storage/offline_storage_manager.dart';
 import 'package:your_tiny_syllabus/storage/parent_studio_repository.dart';
 import 'package:your_tiny_syllabus/studio/ytscard_bundler.dart';
 import 'package:your_tiny_syllabus/ui/onboarding/onboarding_flow.dart';
 import 'package:your_tiny_syllabus/ui/studio/join_contributor_screen.dart';
+
+class _FakeGoogleAuthorizer implements GoogleDriveOAuthAuthorizer {
+  @override
+  Future<GoogleOAuthAuthCodeResult> authorize(
+    Uri authorizationUri, {
+    required String callbackScheme,
+  }) async {
+    return GoogleOAuthAuthCodeResult(
+      authorizationCode: 'test_auth_code',
+      state: authorizationUri.queryParameters['state'] ?? '',
+    );
+  }
+}
 
 Uint8List _makeFamilyCardZip({
   required String id,
@@ -337,14 +354,42 @@ void main() {
         folderShareUrl: 'https://drive.google.com/drive/folders/folder_xyz',
       ).buildDeepLink();
 
+      final fakeOAuth = GoogleDriveOAuthService(
+        config: const GoogleDriveOAuthConfig(clientId: 'test-client-id'),
+        authorizer: _FakeGoogleAuthorizer(),
+        httpClient: MockClient((req) async {
+          if (req.url.toString().contains('token')) {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'oauth_access_123',
+                'refresh_token': 'oauth_refresh_456',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({'email': 'grandma@gmail.com'}),
+            200,
+          );
+        }),
+      );
+      addTearDown(fakeOAuth.dispose);
+
       ChildCloudFolderLink? joinedFolder;
+      String? capturedToken;
       await tester.pumpWidget(
         MaterialApp(
           home: JoinContributorScreen(
             initialInviteLink: link,
+            googleOAuthService: fakeOAuth,
+            providerFactory: (_) => InMemoryMultiFolderCloudProvider(
+              providerType: FamilyCloudProviderType.googleDrive,
+            ),
             onJoined: (_) {},
             onJoinedChildFolder: (f, {required bearerToken}) {
               joinedFolder = f;
+              capturedToken = bearerToken;
             },
           ),
         ),
@@ -354,17 +399,35 @@ void main() {
       expect(find.textContaining('Invite-Only Collaborator Folder'), findsOneWidget);
       expect(find.textContaining('YourTinySyllabus - Leo'), findsOneWidget);
 
-      // Submitting without invited account shows invite-only auth prompt.
+      // Submitting Google Drive deep link without signing in with Google shows error.
       final submitFinder = find.byKey(
         const ValueKey('contributor-join-submit-btn'),
+      );
+      await tester.scrollUntilVisible(
+        submitFinder,
+        250,
+        scrollable: find.byType(Scrollable).first,
       );
       await tester.tap(submitFinder);
       await tester.pump();
       expect(find.byKey(const ValueKey('contributor-join-error')), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const ValueKey('contributor-cloud-account-email')),
-        'grandma@gmail.com',
+      // Sign in with Google OAuth instead of manual token/email stub.
+      final signInFinder = find.byKey(
+        const ValueKey('contributor-google-signin-btn'),
+      );
+      await tester.scrollUntilVisible(
+        signInFinder,
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(signInFinder);
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        submitFinder,
+        250,
+        scrollable: find.byType(Scrollable).first,
       );
       await tester.tap(submitFinder);
       await tester.pump();
@@ -372,6 +435,7 @@ void main() {
       expect(joinedFolder, isNotNull);
       expect(joinedFolder!.profileId, 'kid_leo');
       expect(joinedFolder!.accountEmailHint, 'grandma@gmail.com');
+      expect(capturedToken, 'oauth_access_123');
     });
   });
 }

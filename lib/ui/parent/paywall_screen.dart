@@ -269,7 +269,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
               highlighted: false,
               isCurrent: activeTier == SubscriptionTier.core,
               features: const [
-                'Full curated offline library (Bucket 1)',
+                'Full curated offline library (YTS Offline Cards)',
                 'English, 臺灣華語 (Traditional + Zhuyin) & Español',
                 'Unlimited child profiles with birthday auto-age',
                 'Local Parent Studio (Photo & Video Studio, Peekaboo)',
@@ -296,9 +296,9 @@ class _PaywallScreenState extends State<PaywallScreen> {
               features: const [
                 'Everything in Core',
                 'Cross-Platform Family Cloud Sync (iOS + Android)',
-                'Bring Your Own Cloud (WebDAV) — zero company servers',
+                'Bring Your Own Cloud (Google Drive, iCloud, OneDrive, WebDAV) — zero company servers',
                 'Unlimited Remote Family Contributors (always FREE for them!)',
-                'Bucket 2 Auto-Offload keeps child tablets never full',
+                'Your Family Offline Cards Auto-Offload keeps child tablets never full',
               ],
               buttonKey: const ValueKey('paywall-buy-pro-btn'),
               busy: _busy || !proPkg.available,

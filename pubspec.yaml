@@ -50,13 +50,12 @@ dependencies:
   in_app_purchase_storekit: ^0.4.17+1
   in_app_purchase_android: ^0.5.5
   connectivity_plus: ^7.3.2
+  # Pure Dart SHA-256 used for RFC 7636 OAuth 2.0 PKCE code challenges and pack checks.
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
-  # SHA-256 of card ZIPs in tool/make_test_pack.dart (not part of the app).
-  crypto: ^3.0.8
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

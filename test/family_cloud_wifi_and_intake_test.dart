@@ -22,6 +22,7 @@ import 'package:your_tiny_syllabus/storage/offline_storage_manager.dart';
 import 'package:your_tiny_syllabus/storage/parent_studio_repository.dart';
 import 'package:your_tiny_syllabus/studio/studio_media_services.dart';
 import 'package:your_tiny_syllabus/studio/ytscard_bundler.dart';
+import 'package:your_tiny_syllabus/ui/parent/content_controls_tab.dart';
 import 'package:your_tiny_syllabus/ui/parent/family_cloud_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
 import 'package:your_tiny_syllabus/ui/studio/contributor_studio_screen.dart';
@@ -369,9 +370,25 @@ void main() {
 
       await holdCorner();
       await answerGate(tester);
-      final tile = find.byKey(const ValueKey('studio-family-cloud-tile'));
-      await settle(tester, () => tile.evaluate().isNotEmpty);
+      await settle(
+        tester,
+        () => find.byType(ParentZoneScreen).evaluate().isNotEmpty,
+      );
       await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Controls'));
+      await settle(
+        tester,
+        () => find.byType(ContentControlsTab).evaluate().isNotEmpty,
+      );
+      final tile = find.byKey(const ValueKey('controls-family-cloud-tile'));
+      await tester.scrollUntilVisible(
+        tile,
+        350,
+        scrollable: find.descendant(
+          of: find.byType(ContentControlsTab),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.tap(tile);
       await settle(tester,
           () => find.byType(FamilyCloudScreen).evaluate().isNotEmpty);

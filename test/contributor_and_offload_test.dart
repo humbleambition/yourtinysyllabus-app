@@ -68,10 +68,10 @@ void main() {
 
     setUp(() async {
       tempDir = await Directory.systemTemp.createTemp('yts_offload_test_');
-      // Tight Bucket 2 cap (~45 KB) so 2 cards (~40.5 KB) fit, 3rd triggers auto-offload.
+      // Tight Bucket 2 cap (~70 KB) so 2 cards (~60 KB) fit, 3rd triggers auto-offload.
       storage = OfflineStorageManager(
         rootDir: Directory('${tempDir.path}/buckets'),
-        parentStudioCapBytes: 45 * 1024,
+        parentStudioCapBytes: 70 * 1024,
       );
       await storage.initialize();
       repo = ParentStudioRepository(storage: storage);
@@ -171,17 +171,30 @@ void main() {
           ),
         );
 
-        await tester.enterText(
-          find.byKey(const ValueKey('contributor-invite-input')),
-          encoded,
+        final inviteInput = find.byKey(const ValueKey('contributor-invite-input'));
+        await tester.scrollUntilVisible(
+          inviteInput,
+          250,
+          scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(inviteInput);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(inviteInput, encoded);
         await tester.pump();
         expect(find.textContaining('Grandma & Kids'), findsOneWidget);
         expect(find.textContaining('Mina'), findsOneWidget);
 
-        await tester.tap(
-          find.byKey(const ValueKey('contributor-join-submit-btn')),
+        final submitBtn =
+            find.byKey(const ValueKey('contributor-join-submit-btn'));
+        await tester.scrollUntilVisible(
+          submitBtn,
+          250,
+          scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(submitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(submitBtn);
         await tester.pumpAndSettle();
 
         expect(joined, isNotNull);

@@ -16,9 +16,9 @@ import 'package:your_tiny_syllabus/storage/app_state_store.dart';
 import 'package:your_tiny_syllabus/ui/gate/parent_gate.dart';
 import 'package:your_tiny_syllabus/ui/gate/parent_gate_guard.dart';
 import 'package:your_tiny_syllabus/ui/gate/parent_gate_math.dart';
+import 'package:your_tiny_syllabus/ui/parent/content_controls_tab.dart';
 import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/paywall_screen.dart';
-import 'package:your_tiny_syllabus/ui/parent/suggest_and_about_tab.dart';
 
 const _coreMonthly = 'yts_core_monthly';
 const _coreAnnual = 'yts_core_annual';
@@ -878,16 +878,31 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Suggest'));
+      await tester.tap(find.text('Controls'));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('about-restore-purchases-tile')),
+      final controlsScroll = find.descendant(
+        of: find.byType(ContentControlsTab),
+        matching: find.byType(Scrollable),
       );
+      final restoreTile =
+          find.byKey(const ValueKey('about-restore-purchases-tile'));
+      final planTile = find.byKey(const ValueKey('about-manage-plan-tile'));
+      await tester.scrollUntilVisible(
+        restoreTile,
+        300,
+        scrollable: controlsScroll,
+      );
+      await tester.tap(restoreTile);
       await settle(tester, () => store.calls.contains('restore'));
       await tester.pumpAndSettle();
       expect(prompts, 0);
 
-      await tester.tap(find.byKey(const ValueKey('about-manage-plan-tile')));
+      await tester.scrollUntilVisible(
+        planTile,
+        -200,
+        scrollable: controlsScroll,
+      );
+      await tester.tap(planTile);
       await tester.pumpAndSettle();
       expect(find.byType(PaywallScreen), findsOneWidget);
       expect(prompts, 0);
@@ -926,11 +941,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Suggest'));
+      await tester.tap(find.text('Controls'));
       await tester.pumpAndSettle();
+      final controlsScroll = find.descendant(
+        of: find.byType(ContentControlsTab),
+        matching: find.byType(Scrollable),
+      );
       final planTile = find.byKey(const ValueKey('about-manage-plan-tile'));
       final restoreTile =
           find.byKey(const ValueKey('about-restore-purchases-tile'));
+      await tester.scrollUntilVisible(
+        planTile,
+        300,
+        scrollable: controlsScroll,
+      );
       expect(planTile, findsOneWidget);
 
       // Gate not passed: no paywall, no restore.
@@ -939,6 +963,11 @@ void main() {
       expect(prompts, 1);
       expect(find.byType(PaywallScreen), findsNothing);
 
+      await tester.scrollUntilVisible(
+        restoreTile,
+        200,
+        scrollable: controlsScroll,
+      );
       await tester.tap(restoreTile);
       await tester.pumpAndSettle();
       expect(prompts, 2);
@@ -946,6 +975,11 @@ void main() {
 
       // Gate passed: the paywall opens.
       allow = true;
+      await tester.scrollUntilVisible(
+        planTile,
+        -200,
+        scrollable: controlsScroll,
+      );
       await tester.tap(planTile);
       await tester.pumpAndSettle();
       expect(prompts, 3);
@@ -962,10 +996,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SuggestAndAboutTab(
+            body: ContentControlsTab(
               settings: const AppSettings(),
               stateStore: AppStateStore(directory: dir),
-              suggestionService: SuggestionService(queueDir: dir),
               onSettingsChanged: (_) {},
               entitlementService: service,
             ),
@@ -974,10 +1007,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('about-manage-plan-tile')), findsNothing);
-      await tester.tap(
-        find.byKey(const ValueKey('about-restore-purchases-tile')),
+      final restoreTile =
+          find.byKey(const ValueKey('about-restore-purchases-tile'));
+      await tester.scrollUntilVisible(
+        restoreTile,
+        300,
+        scrollable: find.byType(Scrollable).first,
       );
+      expect(find.byKey(const ValueKey('about-manage-plan-tile')), findsNothing);
+      await tester.tap(restoreTile);
       await tester.pumpAndSettle();
       expect(_moneyCalls(store), isEmpty);
       expect(find.byType(PaywallScreen), findsNothing);

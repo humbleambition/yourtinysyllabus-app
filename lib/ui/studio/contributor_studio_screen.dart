@@ -25,6 +25,8 @@ class ContributorStudioScreen extends StatefulWidget {
     required this.onExitContributorMode,
     this.mediaPicker,
     this.voiceRecorder,
+    this.voicePlayer,
+    this.audioMixer,
   });
 
   final AppSettings settings;
@@ -33,6 +35,8 @@ class ContributorStudioScreen extends StatefulWidget {
   final VoidCallback onExitContributorMode;
   final StudioMediaPicker? mediaPicker;
   final StudioVoiceRecorder? voiceRecorder;
+  final StudioVoicePlayer? voicePlayer;
+  final StudioAudioMixer? audioMixer;
 
   @override
   State<ContributorStudioScreen> createState() =>
@@ -189,6 +193,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
           profiles: _recipientProfiles,
           repository: widget.repository,
           voiceRecorder: widget.voiceRecorder,
+          voicePlayer: widget.voicePlayer,
           onCustomize: _openStudioEditor,
         ),
       ),
@@ -228,6 +233,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
             repository: widget.repository,
             initialExtraAudio: extraAudioFiles,
             voiceRecorder: widget.voiceRecorder,
+            voicePlayer: widget.voicePlayer,
           ),
         ),
       );
@@ -239,6 +245,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
           media: media,
           repository: widget.repository,
           initialExtraAudio: extraAudioFiles,
+          audioMixer: widget.audioMixer,
         ),
       ),
     );
@@ -322,9 +329,11 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    widget.settings.familyCloudConfig.childFolders.isNotEmpty
-                        ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.values.first.folderName} (${widget.settings.familyCloudConfig.childFolders.values.first.provider.displayName} · Invite-Only).'
-                        : 'Every card you create pushes straight to the family folder — zero server middleman.',
+                    widget.settings.familyCloudConfig.childFolders.length > 1
+                        ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.length} shared child folders (${widget.settings.familyCloudConfig.providerType.displayName} · Invite-Only).'
+                        : widget.settings.familyCloudConfig.childFolders.isNotEmpty
+                            ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.values.first.folderName} (${widget.settings.familyCloudConfig.childFolders.values.first.provider.displayName} · Invite-Only).'
+                            : 'Every card you create pushes straight to the family folder — zero server middleman.',
                     style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
                   ),
                   if (_recipientProfiles.isNotEmpty) ...[
