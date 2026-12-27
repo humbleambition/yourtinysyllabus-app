@@ -29,10 +29,12 @@ import 'services/family_cloud/cloud_drive_providers.dart';
 import 'services/family_cloud/family_cloud_models.dart';
 import 'services/family_cloud/family_cloud_provider.dart';
 import 'services/family_cloud/family_cloud_sync_service.dart';
+import 'services/family_cloud/google_drive_oauth_service.dart';
 import 'services/family_cloud/webdav_family_cloud_provider.dart';
 import 'services/library_packs/device_wifi_checker.dart';
 import 'services/library_packs/library_pack_client.dart';
 import 'services/library_packs/library_pack_manager.dart';
+import 'services/share_intake/share_intake_service.dart';
 import 'services/suggestion_service.dart';
 import 'storage/app_state_store.dart';
 import 'storage/offline_storage_manager.dart';
@@ -47,6 +49,7 @@ import 'ui/shell/sleepy_idle_overlay.dart';
 import 'ui/shell/topic_picker_view.dart';
 import 'ui/studio/contributor_studio_screen.dart';
 import 'ui/studio/join_contributor_screen.dart';
+import 'ui/studio/share_intake_screen.dart';
 
 class YourTinySyllabusApp extends StatefulWidget {
   const YourTinySyllabusApp({
@@ -57,6 +60,8 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.suggestionService,
     this.offlineStorageManager,
     this.familyCloudProviderFactory,
+    this.googleOAuthService,
+    this.shareIntakeService,
     this.billingProvider,
     this.libraryPackHttpClient,
     this.connectivityChecker,
@@ -70,6 +75,8 @@ class YourTinySyllabusApp extends StatefulWidget {
   final OfflineStorageManager? offlineStorageManager;
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
+  final GoogleDriveOAuthService? googleOAuthService;
+  final ShareIntakeService? shareIntakeService;
   final BillingProvider? billingProvider;
   final LibraryPackHttpClient? libraryPackHttpClient;
   final NetworkConnectivityChecker? connectivityChecker;
@@ -87,6 +94,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   late final LocalCardServer _cardServer;
   late final AppStateStore _stateStore;
   late final SuggestionService _suggestionService;
+  late final GoogleDriveOAuthService _googleOAuthService;
+  late final ShareIntakeService _shareIntakeService;
+  StreamSubscription<ShareIntakePayload>? _shareIntakeSub;
   late final VoicePlayer _voicePlayer;
   late final PresentationEngine _engine;
 
@@ -123,6 +133,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
 
   bool _ownsWakeLock = false;
   bool _ownsServer = false;
+  bool _ownsGoogleOAuth = false;
+  bool _ownsShareIntake = false;
   bool _ready = false;
   bool _goodnightActive = false;
   KidIdleState _idleState = KidIdleState.active;
@@ -143,6 +155,22 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _engine = PresentationEngine(sameCardCooldown: 18);
     _stateStore = widget.stateStore ?? AppStateStore();
     _suggestionService = widget.suggestionService ?? SuggestionService();
+    if (widget.googleOAuthService != null) {
+      _googleOAuthService = widget.googleOAuthService!;
+    } else {
+      _googleOAuthService = GoogleDriveOAuthService();
+      _ownsGoogleOAuth = true;
+    }
+    if (widget.shareIntakeService != null) {
+      _shareIntakeService = widget.shareIntakeService!;
+    } else {
+      _shareIntakeService = PlatformShareIntakeService();
+      _ownsShareIntake = true;
+    }
+    _shareIntakeSub = _shareIntakeService.incomingPayloads.listen((payload) {
+      if (!mounted || !_ready) return;
+      unawaited(_handleIncomingSharePayload(payload));
+    });
     _goodnightTimer = GoodnightTimerController(
       onGoodnightTriggered: () {
         if (!mounted) return;
@@ -272,6 +300,13 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         !_settings.showsParentZoneHome &&
         !_settings.contributorMode) {
       unawaited(_wakeLock.markCardActive());
+    }
+    final initialShare = await _shareIntakeService.consumeInitialPayload();
+    if (mounted && initialShare != null && initialShare.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_handleIncomingSharePayload(initialShare));
+      });
     }
   }
 
@@ -568,6 +603,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         builder: (ctx) => JoinContributorScreen(
           initialInviteLink: initialLink,
           providerFactory: widget.familyCloudProviderFactory,
+          googleOAuthService: _googleOAuthService,
           onJoined: (invite) {
             final updated = _settings.copyWith(
               onboardingCompleted: true,
@@ -601,9 +637,120 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             _updateSettings(updated);
             Navigator.of(ctx).popUntil((route) => route.isFirst);
           },
+          onJoinedChildFolders: (
+            folderLinks, {
+            required bearerToken,
+            refreshToken = '',
+            tokenExpiresAt,
+            accountEmail = '',
+          }) {
+            if (folderLinks.isEmpty) return;
+            final updatedConfig = FamilyCloudConfig(
+              enabled: true,
+              providerType: folderLinks.first.provider,
+              accountEmailHint: accountEmail.isNotEmpty
+                  ? accountEmail
+                  : folderLinks.first.accountEmailHint,
+              bearerToken: bearerToken,
+              oauthRefreshToken: refreshToken,
+              oauthTokenExpiresAt: tokenExpiresAt,
+              familyName: folderLinks.length == 1
+                  ? folderLinks.first.folderName
+                  : 'Shared Family Folders',
+              childFolders: {
+                for (final link in folderLinks) link.profileId: link,
+              },
+            );
+            final updated = _settings.copyWith(
+              onboardingCompleted: true,
+              contributorMode: true,
+              familyCloudConfig: updatedConfig,
+              contributorKidRoster: [
+                for (final link in folderLinks)
+                  FamilyKidRosterEntry(
+                    id: link.profileId,
+                    name: link.childName,
+                  ),
+              ],
+            );
+            _updateSettings(updated);
+            Navigator.of(ctx).popUntil((route) => route.isFirst);
+          },
         ),
       ),
     );
+  }
+
+  Future<void> _handleIncomingSharePayload(ShareIntakePayload payload) async {
+    if (payload.isEmpty || _studioRepository == null) return;
+    // Share Sheet intake targets parent-managed cards: enforce A-GATE-1
+    // whenever the Kids Zone is currently on screen.
+    final needsParentGate = _settings.onboardingCompleted &&
+        !_settings.contributorMode &&
+        !_settings.showsParentZoneHome &&
+        !_pushedParentZoneOpen;
+    if (needsParentGate) {
+      await _openProtectedShareIntake(payload);
+    } else {
+      await _openShareIntakeScreen(payload);
+    }
+  }
+
+  Future<void> _openProtectedShareIntake(ShareIntakePayload payload) async {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null || _parentGateInProgress) return;
+    _parentGateInProgress = true;
+    _idleController.pause();
+    try {
+      await (_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+      if (!navContext.mounted) return;
+      final passed = await ParentGateScreen.show(
+        navContext,
+        voicePlayer: _voicePlayer,
+      );
+      if (!passed || !mounted) return;
+      await _openShareIntakeScreen(payload);
+    } finally {
+      _parentGateInProgress = false;
+      if (mounted) _syncIdleMonitor();
+    }
+  }
+
+  Future<void> _openShareIntakeScreen(ShareIntakePayload payload) async {
+    final navContext = _navigatorKey.currentContext;
+    final repo = _studioRepository;
+    if (navContext == null || repo == null) return;
+
+    final profiles = _settings.contributorMode &&
+            _settings.contributorKidRoster.isNotEmpty
+        ? _settings.contributorKidRoster
+            .map(
+              (k) => KidProfile(
+                id: k.id,
+                name: k.name,
+                avatar: k.avatar,
+                birthday: DateTime(2022, 6, 15),
+              ),
+            )
+            .toList()
+        : _settings.profiles;
+
+    final savedCards =
+        await Navigator.of(navContext).push<List<ParentStudioCardManifest>>(
+      MaterialPageRoute(
+        builder: (_) => ShareIntakeScreen(
+          payload: payload,
+          profiles: profiles,
+          repository: repo,
+        ),
+      ),
+    );
+    if (savedCards != null && savedCards.isNotEmpty && mounted) {
+      await _reloadStudioCards();
+      if (_settings.familyCloudConfig.isConfigured) {
+        unawaited(_syncFamilyCloud());
+      }
+    }
   }
 
   Future<void> _reloadStudioCards() async {
@@ -1102,6 +1249,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             onPreviewStudioCard: _previewStudioCard,
             onSyncFamilyCloud: _syncFamilyCloud,
             familyCloudProviderFactory: widget.familyCloudProviderFactory,
+            googleOAuthService: _googleOAuthService,
             onOpenContributorJoin: () => unawaited(_openJoinContributor()),
             entitlementService: _entitlementService,
             parentGateGuard: _parentGateGuard,
@@ -1129,6 +1277,13 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_shareIntakeSub?.cancel());
+    if (_ownsShareIntake) {
+      _shareIntakeService.dispose();
+    }
+    if (_ownsGoogleOAuth) {
+      _googleOAuthService.dispose();
+    }
     _goodnightTimer.dispose();
     _idleController.dispose();
     unawaited(_entitlementService?.dispose());

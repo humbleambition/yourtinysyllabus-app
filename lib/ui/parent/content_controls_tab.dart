@@ -1,29 +1,51 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
+import '../../services/billing/entitlement_models.dart';
+import '../../services/billing/entitlement_service.dart';
 import '../../services/library_packs/library_pack_source.dart';
+import '../../storage/app_state_store.dart';
+import '../../storage/parent_studio_repository.dart';
+import '../gate/parent_gate_guard.dart';
+import 'paywall_screen.dart';
 
-/// Parent Zone Tab 3: Language sliders, Zhuyin toggle, topic switches,
-/// Start-on setting, Goodnight timer, Bucket 1 play-time selector, and
-/// Bucket 2 Parent Studio storage cap selector.
-class ContentControlsTab extends StatelessWidget {
+/// Parent Zone Controls tab:
+/// - Language Rotation (1% increments + Equal Split 33/33/34 reset) & Zhuyin
+/// - Topics & Modules
+/// - Feed, Goodnight Timer & Device Start Zone
+/// - Offline Storage (YTS Offline Cards + Your Family Offline Cards meter/caps)
+/// - Family Cloud Sync & Invite Contributors
+/// - About & Compliance (Subscription Plans, Restore Purchases, Local Backup,
+///   Privacy Policy, Support, CC BY / CC BY-SA Credits)
+class ContentControlsTab extends StatefulWidget {
   const ContentControlsTab({
     super.key,
     required this.settings,
-    required this.profile,
+    this.profile,
     required this.onSettingsChanged,
-    required this.onProfileChanged,
+    this.onProfileChanged,
+    this.stateStore,
+    this.studioRepository,
     this.availableTopics = const <String>{},
     this.onDeviceStartZoneChanged,
     this.recalledCardCount = 0,
     this.onOpenRecalledCards,
+    this.onOpenFamilyCloud,
+    this.onSyncFamilyCloud,
+    this.onOpenContributorJoin,
+    this.entitlementService,
+    this.parentGateGuard,
+    this.onEntitlementUpdated,
   });
 
   final AppSettings settings;
-  final KidProfile profile;
+  final KidProfile? profile;
   final void Function(AppSettings updated) onSettingsChanged;
-  final void Function(KidProfile updated) onProfileChanged;
+  final void Function(KidProfile updated)? onProfileChanged;
+  final AppStateStore? stateStore;
+  final ParentStudioRepository? studioRepository;
   final Set<String> availableTopics;
 
   /// Asked to change where this device opens. Only the Parent Zone hands in a
@@ -33,6 +55,30 @@ class ContentControlsTab extends StatelessWidget {
   /// Recalled cards that were on this device (A-RECALL-1).
   final int recalledCardCount;
   final VoidCallback? onOpenRecalledCards;
+
+  final VoidCallback? onOpenFamilyCloud;
+  final Future<void> Function()? onSyncFamilyCloud;
+  final VoidCallback? onOpenContributorJoin;
+
+  final EntitlementService? entitlementService;
+
+  /// Stands in front of the paywall and Restore Purchases. Without it neither
+  /// opens (A-GATE-2).
+  final ParentGateGuard? parentGateGuard;
+  final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
+
+  static const Map<String, double> equalLanguageSplit = {
+    'en': 33,
+    'zh-TW': 33,
+    'es': 34,
+  };
+
+  @override
+  State<ContentControlsTab> createState() => _ContentControlsTabState();
+}
+
+class _ContentControlsTabState extends State<ContentControlsTab> {
+  bool _syncingCloud = false;
 
   static const Map<String, String> _topicLabels = {
     'colors': 'Colors',
@@ -54,40 +100,185 @@ class ContentControlsTab extends StatelessWidget {
         .join(' ');
   }
 
-  List<String> _orderedTopics() {
+  List<String> _orderedTopics(KidProfile profile) {
     final extras = <String>{
-      ...availableTopics,
+      ...widget.availableTopics,
       ...profile.enabledTopics,
     }.where((t) => t.trim().isNotEmpty && !_topicLabels.containsKey(t)).toList()
       ..sort();
     return [..._topicLabels.keys, ...extras];
   }
 
-  void _updateWeight(String lang, double value) {
+  void _updateWeight(KidProfile profile, String lang, double value) {
+    final onProfileChanged = widget.onProfileChanged;
+    if (onProfileChanged == null) return;
     final next = Map<String, double>.from(profile.languageWeights);
-    next[lang] = value.roundToDouble();
+    next[lang] = value.round().clamp(0, 100).toDouble();
     onProfileChanged(profile.copyWith(languageWeights: next));
+  }
+
+  void _applyEqualLanguageSplit(KidProfile profile) {
+    final onProfileChanged = widget.onProfileChanged;
+    if (onProfileChanged == null) return;
+    onProfileChanged(
+      profile.copyWith(
+        languageWeights: Map<String, double>.from(
+          ContentControlsTab.equalLanguageSplit,
+        ),
+      ),
+    );
+  }
+
+  String _formatMb(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    return mb < 0.1 && bytes > 0 ? '<0.1' : mb.toStringAsFixed(1);
+  }
+
+  Future<void> _showExportImportDialog() async {
+    final store = widget.stateStore;
+    if (store == null) return;
+    // No gate of its own: this tab only exists inside the Parent Zone
+    // (A-GATE-1).
+    final exported = store.exportBackupJson(widget.settings);
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ExportImportBackupDialog(
+        exportedJson: exported,
+        stateStore: store,
+        // Where this device opens is its own choice, never the backup's.
+        onRestored: (restored) => widget.onSettingsChanged(
+          restored.keepingDeviceZoneOf(widget.settings),
+        ),
+        parentMessenger: ScaffoldMessenger.maybeOf(context),
+      ),
+    );
+  }
+
+  Future<void> _openPaywall() async {
+    final service = widget.entitlementService;
+    final guard = widget.parentGateGuard;
+    if (service == null || guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PaywallScreen(
+          entitlementService: service,
+          parentGateGuard: guard,
+          onEntitlementUpdated: (snap) {
+            widget.onEntitlementUpdated?.call(snap);
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _restorePurchases() async {
+    final service = widget.entitlementService;
+    final guard = widget.parentGateGuard;
+    if (service == null || guard == null) return;
+    if (!await guard.ensureCleared(context) || !mounted) return;
+    final outcome = await service.restore(gate: guard.session);
+    widget.onEntitlementUpdated?.call(outcome.snapshot);
+    if (!mounted) return;
+    setState(() {});
+    if (outcome.isProblem) {
+      _showInfoDialog('Restore Purchases', outcome.message);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(outcome.message)));
+    }
+  }
+
+  void _showInfoDialog(String title, String body) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(body)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final enWeight = profile.languageWeights['en'] ?? 0;
-    final zhWeight = profile.languageWeights['zh-TW'] ?? 0;
-    final esWeight = profile.languageWeights['es'] ?? 0;
-    final allLanguagesOff = profile.activeLanguages.isEmpty;
-    final allTopicsOff = profile.enabledTopics.isEmpty;
-    final orderedTopics = _orderedTopics();
+    final profile = widget.profile;
+    final repo = widget.studioRepository;
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text(
-          'Language Rotation',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        if (profile != null) ...[
+          _buildLanguageRotationSection(profile),
+          const SizedBox(height: 20),
+          _buildTopicsSection(profile),
+          const SizedBox(height: 20),
+        ] else ...[
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Add a child profile in the Profiles tab to customize language rotation and topics.',
+                style: TextStyle(color: Color(0xFF475569)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+
+        _buildFeedAndGoodnightSection(),
+        const SizedBox(height: 20),
+
+        _buildOfflineStorageSection(repo),
+        const SizedBox(height: 20),
+
+        if (widget.onOpenFamilyCloud != null ||
+            widget.onOpenContributorJoin != null) ...[
+          _buildFamilyCloudAndInvitesSection(),
+          const SizedBox(height: 20),
+        ],
+
+        _buildAboutAndComplianceSection(),
+      ],
+    );
+  }
+
+  Widget _buildLanguageRotationSection(KidProfile profile) {
+    final enWeight = (profile.languageWeights['en'] ?? 0).roundToDouble();
+    final zhWeight = (profile.languageWeights['zh-TW'] ?? 0).roundToDouble();
+    final esWeight = (profile.languageWeights['es'] ?? 0).roundToDouble();
+    final allLanguagesOff = profile.activeLanguages.isEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Expanded(
+              child: Text(
+                'Language Rotation',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton.icon(
+              key: const ValueKey('lang-equal-split-btn'),
+              onPressed: () => _applyEqualLanguageSplit(profile),
+              icon: const Icon(Icons.balance_rounded, size: 18),
+              label: const Text('Equal Split (33/33/34)'),
+            ),
+          ],
         ),
         const SizedBox(height: 4),
         const Text(
-          'One language per card. Same card cools down for 18 cards across all languages.',
+          'Adjust in 1% increments. One language per card; same card cools down for 18 cards across all languages.',
           style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
         ),
         const SizedBox(height: 12),
@@ -97,27 +288,32 @@ class ContentControlsTab extends StatelessWidget {
             child: Column(
               children: [
                 _LangSliderRow(
+                  sliderKey: const ValueKey('lang-slider-en'),
                   label: 'English (en)',
                   value: enWeight,
-                  onChanged: (v) => _updateWeight('en', v),
+                  onChanged: (v) => _updateWeight(profile, 'en', v),
                 ),
                 _LangSliderRow(
+                  sliderKey: const ValueKey('lang-slider-zh-TW'),
                   label: '臺灣華語 (zh-TW)',
                   value: zhWeight,
-                  onChanged: (v) => _updateWeight('zh-TW', v),
+                  onChanged: (v) => _updateWeight(profile, 'zh-TW', v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Show Zhuyin (顯示注音符號)'),
-                  subtitle: const Text('Taiwan Mandarin Traditional characters only'),
+                  subtitle:
+                      const Text('Taiwan Mandarin Traditional characters only'),
                   value: profile.showZhuyin,
-                  onChanged: (v) =>
-                      onProfileChanged(profile.copyWith(showZhuyin: v)),
+                  onChanged: (v) => widget.onProfileChanged?.call(
+                    profile.copyWith(showZhuyin: v),
+                  ),
                 ),
                 _LangSliderRow(
+                  sliderKey: const ValueKey('lang-slider-es'),
                   label: 'Español (es)',
                   value: esWeight,
-                  onChanged: (v) => _updateWeight('es', v),
+                  onChanged: (v) => _updateWeight(profile, 'es', v),
                 ),
                 if (allLanguagesOff)
                   const Padding(
@@ -136,7 +332,17 @@ class ContentControlsTab extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildTopicsSection(KidProfile profile) {
+    final orderedTopics = _orderedTopics(profile);
+    final allTopicsOff = profile.enabledTopics.isEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         const Text(
           'Topics & Modules',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
@@ -158,7 +364,9 @@ class ContentControlsTab extends StatelessWidget {
                     } else {
                       next.remove(topicKey);
                     }
-                    onProfileChanged(profile.copyWith(enabledTopics: next));
+                    widget.onProfileChanged?.call(
+                      profile.copyWith(enabledTopics: next),
+                    );
                   },
                 );
               }),
@@ -178,7 +386,14 @@ class ContentControlsTab extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildFeedAndGoodnightSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         const Text(
           'Feed & Goodnight Timer',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
@@ -206,9 +421,9 @@ class ContentControlsTab extends StatelessWidget {
                       label: Text('Topic Picker'),
                     ),
                   ],
-                  selected: {settings.startOnMode},
-                  onSelectionChanged: (s) => onSettingsChanged(
-                    settings.copyWith(startOnMode: s.first),
+                  selected: {widget.settings.startOnMode},
+                  onSelectionChanged: (s) => widget.onSettingsChanged(
+                    widget.settings.copyWith(startOnMode: s.first),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -229,9 +444,9 @@ class ContentControlsTab extends StatelessWidget {
                     };
                     return ChoiceChip(
                       label: Text(label),
-                      selected: settings.goodnightTimerMode == mode,
-                      onSelected: (_) => onSettingsChanged(
-                        settings.copyWith(goodnightTimerMode: mode),
+                      selected: widget.settings.goodnightTimerMode == mode,
+                      onSelected: (_) => widget.onSettingsChanged(
+                        widget.settings.copyWith(goodnightTimerMode: mode),
                       ),
                     );
                   }).toList(),
@@ -254,10 +469,10 @@ class ContentControlsTab extends StatelessWidget {
                       label: Text('Parent Zone'),
                     ),
                   ],
-                  selected: {settings.deviceStartZone},
-                  onSelectionChanged: onDeviceStartZoneChanged == null
+                  selected: {widget.settings.deviceStartZone},
+                  onSelectionChanged: widget.onDeviceStartZoneChanged == null
                       ? null
-                      : (s) => onDeviceStartZoneChanged!(s.first),
+                      : (s) => widget.onDeviceStartZoneChanged!(s.first),
                 ),
                 const SizedBox(height: 6),
                 const Text(
@@ -269,9 +484,23 @@ class ContentControlsTab extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildOfflineStorageSection(ParentStudioRepository? repo) {
+    final usedMb = repo != null ? _formatMb(repo.usedBytes) : '0.0';
+    final capMb = repo != null
+        ? (repo.capBytes / (1024 * 1024)).round()
+        : widget.settings.parentStudioCapMb;
+    final usage = repo?.usageFraction ?? 0.0;
+    final nearCap = usage >= 0.85;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         const Text(
-          'Offline Storage Buckets',
+          'Offline Storage',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
@@ -282,7 +511,7 @@ class ContentControlsTab extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Bucket 1: Library Offline Bank (play-time rolling queue)',
+                  'YTS Offline Cards (play-time rolling queue)',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
@@ -291,9 +520,9 @@ class ContentControlsTab extends StatelessWidget {
                   children: OfflineBankDuration.values.map((d) {
                     return ChoiceChip(
                       label: Text('${d.minutes} min (~${d.budgetMb} MB)'),
-                      selected: settings.offlineBankDuration == d,
-                      onSelected: (_) => onSettingsChanged(
-                        settings.copyWith(offlineBankDuration: d),
+                      selected: widget.settings.offlineBankDuration == d,
+                      onSelected: (_) => widget.onSettingsChanged(
+                        widget.settings.copyWith(offlineBankDuration: d),
                       ),
                     );
                   }).toList(),
@@ -309,9 +538,9 @@ class ContentControlsTab extends StatelessWidget {
                   subtitle: const Text(
                     'Off: nothing is downloaded; your child keeps playing the built-in cards and the ones already saved on this device.',
                   ),
-                  value: settings.libraryPackMode == LibraryPackMode.remote,
-                  onChanged: (v) => onSettingsChanged(
-                    settings.copyWith(
+                  value: widget.settings.libraryPackMode == LibraryPackMode.remote,
+                  onChanged: (v) => widget.onSettingsChanged(
+                    widget.settings.copyWith(
                       libraryPackMode:
                           v ? LibraryPackMode.remote : LibraryPackMode.bundled,
                     ),
@@ -321,49 +550,94 @@ class ContentControlsTab extends StatelessWidget {
                   key: const ValueKey('allow-cellular-library-switch'),
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
-                    'Allow Mobile Data for Library Packs',
+                    'Allow Mobile Data for YTS Offline Cards',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: const Text(
                     'Off by default: new library cards only prefetch on Wi-Fi; offline/cellular cycles through cached cards.',
                   ),
-                  value: settings.allowCellularLibraryDownloads,
-                  onChanged: (v) => onSettingsChanged(
-                    settings.copyWith(allowCellularLibraryDownloads: v),
+                  value: widget.settings.allowCellularLibraryDownloads,
+                  onChanged: (v) => widget.onSettingsChanged(
+                    widget.settings.copyWith(allowCellularLibraryDownloads: v),
                   ),
                 ),
-                if (recalledCardCount > 0 && onOpenRecalledCards != null)
+                if (widget.recalledCardCount > 0 &&
+                    widget.onOpenRecalledCards != null)
                   ListTile(
                     key: const ValueKey('controls-recalled-cards-tile'),
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.report_gmailerrorred_rounded,
-                        color: Color(0xFFB45309)),
+                    leading: const Icon(
+                      Icons.report_gmailerrorred_rounded,
+                      color: Color(0xFFB45309),
+                    ),
                     title: Text(
-                      recalledCardCount == 1
+                      widget.recalledCardCount == 1
                           ? '1 recalled card'
-                          : '$recalledCardCount recalled cards',
+                          : '${widget.recalledCardCount} recalled cards',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     subtitle: const Text(
                       'Hidden from the feed. See why, or remove the saved copies.',
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: onOpenRecalledCards,
+                    onTap: widget.onOpenRecalledCards,
                   ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Bucket 2: Parent Studio Storage Cap (isolated from Bucket 1)',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                const Divider(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Your Family Offline Cards Storage Cap',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    if (repo != null)
+                      Text(
+                        '$usedMb MB / $capMb MB',
+                        key: const ValueKey('family-offline-storage-meter-text'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: nearCap
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF4F46E5),
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 8),
+                if (repo != null) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: usage,
+                      minHeight: 8,
+                      color: nearCap
+                          ? const Color(0xFFDC2626)
+                          : const Color(0xFF4F46E5),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  widget.settings.familyCloudConfig.isConfigured &&
+                          widget.settings.autoOffloadBucket2
+                      ? 'Auto-Offload enabled: oldest cloud-backed family cards offload automatically when near cap. Isolated from YTS Offline Cards.'
+                      : '100% on-device. Isolated from YTS Offline Cards.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   children: const [100, 250, 500, 1000].map((mb) {
                     return ChoiceChip(
                       label: Text('$mb MB'),
-                      selected: settings.parentStudioCapMb == mb,
-                      onSelected: (_) => onSettingsChanged(
-                        settings.copyWith(parentStudioCapMb: mb),
+                      selected: widget.settings.parentStudioCapMb == mb,
+                      onSelected: (_) => widget.onSettingsChanged(
+                        widget.settings.copyWith(parentStudioCapMb: mb),
                       ),
                     );
                   }).toList(),
@@ -375,15 +649,221 @@ class ContentControlsTab extends StatelessWidget {
       ],
     );
   }
+
+  Widget _buildFamilyCloudAndInvitesSection() {
+    final configured = widget.settings.familyCloudConfig.isConfigured;
+    final familyName = widget.settings.familyCloudConfig.familyName;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Family Cloud Sync & Contributors',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: const Color(0xFFEEF2FF),
+          child: Column(
+            children: [
+              if (widget.onOpenFamilyCloud != null)
+                ListTile(
+                  key: const ValueKey('controls-family-cloud-tile'),
+                  leading: Icon(
+                    configured
+                        ? Icons.cloud_done_rounded
+                        : Icons.cloud_outlined,
+                    color: const Color(0xFF4F46E5),
+                  ),
+                  title: Text(
+                    configured
+                        ? 'Family Cloud Sync: $familyName'
+                        : 'Family Cloud Sync',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    configured
+                        ? 'Connected · Equal publishing across iOS & Android'
+                        : 'Connect Google Drive (OAuth), iCloud, OneDrive, or WebDAV',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: configured && widget.onSyncFamilyCloud != null
+                      ? IconButton(
+                          icon: _syncingCloud
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.sync_rounded),
+                          tooltip: 'Sync Now',
+                          onPressed: _syncingCloud
+                              ? null
+                              : () async {
+                                  setState(() => _syncingCloud = true);
+                                  try {
+                                    await widget.onSyncFamilyCloud!();
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _syncingCloud = false);
+                                    }
+                                  }
+                                },
+                        )
+                      : const Icon(Icons.chevron_right_rounded),
+                  onTap: widget.onOpenFamilyCloud,
+                ),
+              if (widget.onOpenFamilyCloud != null) ...[
+                const Divider(height: 1),
+                ListTile(
+                  key: const ValueKey('controls-invite-contributors-btn'),
+                  leading: const Icon(
+                    Icons.person_add_alt_1_rounded,
+                    color: Color(0xFF4F46E5),
+                  ),
+                  title: const Text(
+                    'Invite Contributors',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Share per-child folders by email or invite link (always free for grandparents & relatives)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: widget.onOpenFamilyCloud,
+                ),
+              ],
+              if (widget.onOpenContributorJoin != null) ...[
+                const Divider(height: 1),
+                ListTile(
+                  key: const ValueKey('controls-join-contributor-btn'),
+                  leading: const Icon(
+                    Icons.group_add_rounded,
+                    color: Color(0xFF15803D),
+                  ),
+                  title: const Text(
+                    'Join as an Invited Contributor',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Sign in with Google to auto-discover shared child folders or paste an invite link',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: widget.onOpenContributorJoin,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAboutAndComplianceSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'About & Compliance',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              if (widget.entitlementService != null &&
+                  widget.parentGateGuard != null) ...[
+                ListTile(
+                  key: const ValueKey('about-manage-plan-tile'),
+                  leading: const Icon(
+                    Icons.workspace_premium_rounded,
+                    color: Color(0xFF4F46E5),
+                  ),
+                  title: const Text('Subscription Plans (Core & Family Pro)'),
+                  subtitle: Text(
+                    switch (widget.entitlementService!.effectiveTier()) {
+                      SubscriptionTier.familyPro =>
+                        'Active: Family Pro (7-day offline grace enabled)',
+                      SubscriptionTier.core => 'Active: Core',
+                      SubscriptionTier.free =>
+                        'Upgrade for full offline library & Family Cloud Sync',
+                    },
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _openPaywall,
+                ),
+                const Divider(height: 1),
+              ],
+              ListTile(
+                key: const ValueKey('about-restore-purchases-tile'),
+                leading: const Icon(Icons.restore_rounded),
+                title: const Text('Restore Purchases'),
+                subtitle: const Text(
+                  'Restore Core or Family Pro from App Store / Google Play',
+                ),
+                onTap: _restorePurchases,
+              ),
+              if (widget.stateStore != null) ...[
+                const Divider(height: 1),
+                ListTile(
+                  key: const ValueKey('about-backup-tile'),
+                  leading: const Icon(Icons.import_export_rounded),
+                  title: const Text('Export / Import Local Backup'),
+                  subtitle: const Text('Transfer profiles & settings offline'),
+                  onTap: _showExportImportDialog,
+                ),
+              ],
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: const Text('Privacy Policy'),
+                subtitle:
+                    const Text('COPPA-compliant · Zero tracking or ads'),
+                onTap: () => _showInfoDialog(
+                  'Privacy Policy (Summary)',
+                  'Your Tiny Syllabus is 100% offline-first and COPPA-compliant.\n\n'
+                      '• Zero third-party analytics, ads, crash reporters, or device IDs.\n'
+                      '• Android Advertising ID permission (AD_ID) is explicitly stripped.\n'
+                      '• Kid profiles, birthdays, and history stay strictly on your device.\n'
+                      '• Anonymous topic suggestions send only your typed idea and optional age band.',
+                ),
+              ),
+              const Divider(height: 1),
+              const ListTile(
+                leading: Icon(Icons.mail_outline_rounded),
+                title: Text('Support'),
+                subtitle: Text('support@yourtinysyllabus.com'),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.attribution_rounded),
+                title: const Text('CC BY / CC BY-SA Credits'),
+                subtitle: const Text('Open educational asset attributions'),
+                onTap: () => _showInfoDialog(
+                  'CC BY / CC BY-SA Credits',
+                  'Your Tiny Syllabus honors all Creative Commons Attribution (CC BY 4.0) and ShareAlike (CC BY-SA 4.0) open educational resources bundled in card packs.\n\n'
+                      'Built-in cards include original sample HTML5 cards. Library packs list per-asset creator attributions here.',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _LangSliderRow extends StatelessWidget {
   const _LangSliderRow({
+    required this.sliderKey,
     required this.label,
     required this.value,
     required this.onChanged,
   });
 
+  final Key sliderKey;
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
@@ -401,11 +881,109 @@ class _LangSliderRow extends StatelessWidget {
           ],
         ),
         Slider(
+          key: sliderKey,
           value: value.clamp(0, 100),
           min: 0,
           max: 100,
-          divisions: 20,
+          divisions: 100,
+          label: '${value.round()}%',
           onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}
+
+/// Modal dialog for copying or importing an offline JSON backup.
+///
+/// Owns its [TextEditingController] so disposal waits until the dialog route
+/// finishes animating out.
+class _ExportImportBackupDialog extends StatefulWidget {
+  const _ExportImportBackupDialog({
+    required this.exportedJson,
+    required this.stateStore,
+    required this.onRestored,
+    required this.parentMessenger,
+  });
+
+  final String exportedJson;
+  final AppStateStore stateStore;
+  final void Function(AppSettings updated) onRestored;
+  final ScaffoldMessengerState? parentMessenger;
+
+  @override
+  State<_ExportImportBackupDialog> createState() =>
+      _ExportImportBackupDialogState();
+}
+
+class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
+  final TextEditingController _importController = TextEditingController();
+
+  @override
+  void dispose() {
+    _importController.dispose();
+    super.dispose();
+  }
+
+  void _showSnack(String message) {
+    final messenger =
+        widget.parentMessenger ?? ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Local Backup (Export / Import)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: widget.exportedJson));
+                _showSnack('Backup JSON copied to clipboard');
+              },
+              icon: const Icon(Icons.copy_rounded),
+              label: const Text('Copy Backup JSON'),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Or paste backup JSON below to restore:',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _importController,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                hintText: '{ "schemaVersion": 1, ... }',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () {
+            try {
+              final restored = widget.stateStore.importBackupJson(
+                _importController.text,
+              );
+              widget.onRestored(restored);
+              Navigator.of(context).pop();
+              _showSnack('Local backup restored!');
+            } catch (_) {
+              _showSnack('Invalid backup JSON');
+            }
+          },
+          child: const Text('Import'),
         ),
       ],
     );

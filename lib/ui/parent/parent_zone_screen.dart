@@ -9,6 +9,7 @@ import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
+import '../../services/family_cloud/google_drive_oauth_service.dart';
 import '../../services/library_packs/card_recalls.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
@@ -43,6 +44,8 @@ class ParentZoneScreen extends StatefulWidget {
     this.mediaPicker,
     this.shareService,
     this.voiceRecorder,
+    this.voicePlayer,
+    this.audioMixer,
     this.onStudioCardsChanged,
     this.onPreviewStudioCard,
     this.onOpenStudioEditor,
@@ -51,6 +54,7 @@ class ParentZoneScreen extends StatefulWidget {
     this.recallLedger,
     this.onSyncFamilyCloud,
     this.familyCloudProviderFactory,
+    this.googleOAuthService,
     this.onOpenContributorJoin,
     this.entitlementService,
     this.parentGateGuard,
@@ -66,6 +70,8 @@ class ParentZoneScreen extends StatefulWidget {
   final StudioMediaPicker? mediaPicker;
   final StudioCardShareService? shareService;
   final StudioVoiceRecorder? voiceRecorder;
+  final StudioVoicePlayer? voicePlayer;
+  final StudioAudioMixer? audioMixer;
   final VoidCallback? onStudioCardsChanged;
   final void Function(ParentStudioCardManifest card)? onPreviewStudioCard;
   final Future<ParentStudioCardManifest?> Function(
@@ -86,6 +92,7 @@ class ParentZoneScreen extends StatefulWidget {
   final Future<FamilySyncResult?> Function()? onSyncFamilyCloud;
   final FamilyCloudProvider Function(FamilyCloudConfig config)?
       familyCloudProviderFactory;
+  final GoogleDriveOAuthService? googleOAuthService;
   final VoidCallback? onOpenContributorJoin;
   final EntitlementService? entitlementService;
 
@@ -214,6 +221,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           onSettingsChanged: _applySettings,
           onSyncNow: widget.onSyncFamilyCloud,
           providerFactory: widget.familyCloudProviderFactory,
+          googleOAuthService: widget.googleOAuthService,
           onOpenContributorJoin: widget.onOpenContributorJoin,
           isFamilyPro: widget.entitlementService?.hasFamilyPro() ?? true,
           isFamilyProResolver: widget.entitlementService != null
@@ -304,62 +312,64 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
 
   Widget _buildTab(KidProfile? activeProfile) {
     return switch (_tabIndex) {
-        0 => widget.studioRepository != null
-            ? ParentStudioTab(
-                settings: _settings,
-                repository: widget.studioRepository!,
-                mediaPicker: widget.mediaPicker,
-                shareService: widget.shareService,
-                voiceRecorder: widget.voiceRecorder,
-                onCardsChanged: widget.onStudioCardsChanged,
-                onPreviewCard: widget.onPreviewStudioCard,
-                onOpenStudioEditor: widget.onOpenStudioEditor,
-                onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),
-                onSyncFamilyCloud: widget.onSyncFamilyCloud == null
-                    ? null
-                    : () async {
-                        await widget.onSyncFamilyCloud!();
-                      },
-              )
-            : const Center(child: Text('Parent Studio storage initializing…')),
-        1 => ProfilesTab(
-            settings: _settings,
-            onSettingsChanged: _applySettings,
-          ),
-        2 => activeProfile != null
-            ? RecentlySeenTab(
-                profile: activeProfile,
-                onProfileChanged: (p) =>
-                    _applySettings(_settings.updateProfile(p)),
-              )
-            : const Center(child: Text('Add a child profile first.')),
-        3 => activeProfile != null
-            ? ContentControlsTab(
-                settings: _settings,
-                profile: activeProfile,
-                availableTopics: widget.availableTopics,
-                onSettingsChanged: _applySettings,
-                onProfileChanged: (p) =>
-                    _applySettings(_settings.updateProfile(p)),
-                onDeviceStartZoneChanged: widget.parentGateGuard == null
-                    ? null
-                    : (zone) => unawaited(_changeStartZone(zone)),
-                recalledCardCount: widget.recallLedger?.notes.length ?? 0,
-                onOpenRecalledCards: () => unawaited(_openRecalledCards()),
-              )
-            : const Center(child: Text('Add a child profile first.')),
-        _ => SuggestAndAboutTab(
-            settings: _settings,
-            stateStore: widget.stateStore,
-            suggestionService: widget.suggestionService,
-            onSettingsChanged: _applySettings,
-            entitlementService: widget.entitlementService,
-            parentGateGuard: widget.parentGateGuard,
-            onEntitlementUpdated: (snap) {
-              widget.onEntitlementUpdated?.call(snap);
-              if (mounted) setState(() {});
-            },
-          ),
+      0 => widget.studioRepository != null
+          ? ParentStudioTab(
+              settings: _settings,
+              repository: widget.studioRepository!,
+              mediaPicker: widget.mediaPicker,
+              shareService: widget.shareService,
+              voiceRecorder: widget.voiceRecorder,
+              voicePlayer: widget.voicePlayer,
+              audioMixer: widget.audioMixer,
+              onCardsChanged: widget.onStudioCardsChanged,
+              onPreviewCard: widget.onPreviewStudioCard,
+              onOpenStudioEditor: widget.onOpenStudioEditor,
+            )
+          : const Center(child: Text('Parent Studio storage initializing…')),
+      1 => ProfilesTab(
+          settings: _settings,
+          onSettingsChanged: _applySettings,
+        ),
+      2 => activeProfile != null
+          ? RecentlySeenTab(
+              profile: activeProfile,
+              onProfileChanged: (p) =>
+                  _applySettings(_settings.updateProfile(p)),
+            )
+          : const Center(child: Text('Add a child profile first.')),
+      3 => ContentControlsTab(
+          settings: _settings,
+          profile: activeProfile,
+          stateStore: widget.stateStore,
+          studioRepository: widget.studioRepository,
+          availableTopics: widget.availableTopics,
+          onSettingsChanged: _applySettings,
+          onProfileChanged: activeProfile == null
+              ? null
+              : (p) => _applySettings(_settings.updateProfile(p)),
+          onDeviceStartZoneChanged: widget.parentGateGuard == null
+              ? null
+              : (zone) => unawaited(_changeStartZone(zone)),
+          recalledCardCount: widget.recallLedger?.notes.length ?? 0,
+          onOpenRecalledCards: () => unawaited(_openRecalledCards()),
+          onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),
+          onSyncFamilyCloud: widget.onSyncFamilyCloud == null
+              ? null
+              : () async {
+                  await widget.onSyncFamilyCloud!();
+                },
+          onOpenContributorJoin: widget.onOpenContributorJoin,
+          entitlementService: widget.entitlementService,
+          parentGateGuard: widget.parentGateGuard,
+          onEntitlementUpdated: (snap) {
+            widget.onEntitlementUpdated?.call(snap);
+            if (mounted) setState(() {});
+          },
+        ),
+      _ => SuggestAndAboutTab(
+          settings: _settings,
+          suggestionService: widget.suggestionService,
+        ),
     };
   }
 }

@@ -122,6 +122,8 @@ class ChildCloudFolderLink {
     this.accessMode = CloudFolderAccessMode.inviteOnlyCollaborators,
     this.accountEmailHint = '',
     this.connectedAt,
+    this.sharedWithEmails = const <String>[],
+    this.isSharedWithMe = false,
   });
 
   final String profileId;
@@ -134,9 +136,51 @@ class ChildCloudFolderLink {
   final String accountEmailHint;
   final DateTime? connectedAt;
 
+  /// Explicitly invited collaborator emails granted access to this child folder.
+  final List<String> sharedWithEmails;
+
+  /// True when this folder was auto-discovered from another parent's share.
+  final bool isSharedWithMe;
+
+  static const String folderNamePrefix = 'YourTinySyllabus - ';
+
   static String defaultFolderNameForChild(String childName) {
     final clean = childName.trim();
-    return 'YourTinySyllabus - ${clean.isEmpty ? 'Child' : clean}';
+    return '$folderNamePrefix${clean.isEmpty ? 'Child' : clean}';
+  }
+
+  static String defaultRootFolderName(String familyName) {
+    final clean = familyName.trim();
+    if (clean.isEmpty || clean.toLowerCase() == 'our family folder') {
+      return 'YourTinySyllabus Family Sync';
+    }
+    if (clean.toLowerCase().startsWith('yourtinysyllabus')) {
+      return clean;
+    }
+    return 'YourTinySyllabus - $clean';
+  }
+
+  /// Extracts `<Child>` from `YourTinySyllabus - <Child>`, or null if the
+  /// folder name does not match the per-child naming pattern.
+  static String? parseChildNameFromFolderName(String folderName) {
+    final trimmed = folderName.trim();
+    final lower = trimmed.toLowerCase();
+    const prefixLower = 'yourtinysyllabus - ';
+    if (!lower.startsWith(prefixLower)) return null;
+    final child = trimmed.substring(prefixLower.length).trim();
+    return child.isEmpty ? null : child;
+  }
+
+  /// Validates and normalizes an invited collaborator email address.
+  static String validateCollaboratorEmail(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    final valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(normalized);
+    if (!valid) {
+      throw const FormatException(
+        'Enter a valid collaborator email address (e.g. grandma@gmail.com).',
+      );
+    }
+    return normalized;
   }
 
   static bool _hostMatchesDomain(String host, String domain) {
@@ -263,6 +307,8 @@ class ChildCloudFolderLink {
     CloudFolderAccessMode? accessMode,
     String? accountEmailHint,
     DateTime? connectedAt,
+    List<String>? sharedWithEmails,
+    bool? isSharedWithMe,
   }) {
     return ChildCloudFolderLink(
       profileId: profileId ?? this.profileId,
@@ -274,7 +320,15 @@ class ChildCloudFolderLink {
       accessMode: accessMode ?? this.accessMode,
       accountEmailHint: accountEmailHint ?? this.accountEmailHint,
       connectedAt: connectedAt ?? this.connectedAt,
+      sharedWithEmails: sharedWithEmails ?? this.sharedWithEmails,
+      isSharedWithMe: isSharedWithMe ?? this.isSharedWithMe,
     );
+  }
+
+  ChildCloudFolderLink withSharedEmail(String email) {
+    final clean = validateCollaboratorEmail(email);
+    if (sharedWithEmails.contains(clean)) return this;
+    return copyWith(sharedWithEmails: [...sharedWithEmails, clean]);
   }
 
   Map<String, dynamic> toJson() => {
@@ -287,6 +341,8 @@ class ChildCloudFolderLink {
         'accessMode': accessMode.name,
         'accountEmailHint': accountEmailHint,
         if (connectedAt != null) 'connectedAt': connectedAt!.toIso8601String(),
+        if (sharedWithEmails.isNotEmpty) 'sharedWithEmails': sharedWithEmails,
+        if (isSharedWithMe) 'isSharedWithMe': isSharedWithMe,
       };
 
   factory ChildCloudFolderLink.fromJson(Map<String, dynamic> json) {
@@ -296,6 +352,7 @@ class ChildCloudFolderLink {
       orElse: () => FamilyCloudProviderType.googleDrive,
     );
     final childName = (json['childName'] ?? 'Child').toString();
+    final rawEmails = (json['sharedWithEmails'] as List?) ?? const [];
     return ChildCloudFolderLink(
       profileId: (json['profileId'] ?? '').toString(),
       childName: childName,
@@ -309,6 +366,12 @@ class ChildCloudFolderLink {
       connectedAt: json['connectedAt'] != null
           ? DateTime.tryParse(json['connectedAt'].toString())
           : null,
+      sharedWithEmails: rawEmails
+          .map((e) => e.toString().trim().toLowerCase())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList(),
+      isSharedWithMe: (json['isSharedWithMe'] as bool?) ?? false,
     );
   }
 }
@@ -444,6 +507,40 @@ class ChildFolderInviteLink {
   }
 }
 
+/// Result of auto-provisioning the family root folder and per-child subfolders.
+class ProvisionedFamilyFolders {
+  const ProvisionedFamilyFolders({
+    required this.rootFolderId,
+    required this.rootFolderName,
+    required this.rootFolderShareUrl,
+    required this.childFolders,
+  });
+
+  final String rootFolderId;
+  final String rootFolderName;
+  final String rootFolderShareUrl;
+  final Map<String, ChildCloudFolderLink> childFolders;
+}
+
+/// Result of inviting a family collaborator by email to a child's cloud folder.
+class FolderEmailShareResult {
+  const FolderEmailShareResult({
+    required this.email,
+    required this.updatedFolder,
+    required this.sharedViaApi,
+    required this.fallbackShareMessage,
+    this.permissionId = '',
+    this.note = '',
+  });
+
+  final String email;
+  final ChildCloudFolderLink updatedFolder;
+  final bool sharedViaApi;
+  final String fallbackShareMessage;
+  final String permissionId;
+  final String note;
+}
+
 /// Configuration for "Bring Your Own Family Cloud" (zero server middleman).
 /// Supports Google Drive, iCloud Drive, OneDrive, and private WebDAV folders.
 class FamilyCloudConfig {
@@ -455,6 +552,12 @@ class FamilyCloudConfig {
     this.username = '',
     this.password = '',
     this.bearerToken = '',
+    this.oauthRefreshToken = '',
+    this.oauthTokenExpiresAt,
+    this.oauthScopes = const <String>[],
+    this.rootFolderId = '',
+    this.rootFolderName = '',
+    this.rootFolderShareUrl = '',
     this.familyName = 'Our Family Folder',
     this.wifiOnly = true,
     this.childFolders = const <String, ChildCloudFolderLink>{},
@@ -467,14 +570,27 @@ class FamilyCloudConfig {
   final String username;
   final String password;
   final String bearerToken;
+  final String oauthRefreshToken;
+  final DateTime? oauthTokenExpiresAt;
+  final List<String> oauthScopes;
+  final String rootFolderId;
+  final String rootFolderName;
+  final String rootFolderShareUrl;
   final String familyName;
   final bool wifiOnly;
 
   /// Per-child linked cloud folders keyed by `KidProfile.id`.
   final Map<String, ChildCloudFolderLink> childFolders;
 
+  bool get isGoogleOAuthConnected =>
+      providerType == FamilyCloudProviderType.googleDrive &&
+      (bearerToken.trim().isNotEmpty || oauthRefreshToken.trim().isNotEmpty);
+
   bool get isConfigured =>
-      enabled && (endpointUrl.trim().isNotEmpty || childFolders.isNotEmpty);
+      enabled &&
+      (endpointUrl.trim().isNotEmpty ||
+          childFolders.isNotEmpty ||
+          rootFolderId.trim().isNotEmpty);
 
   FamilyCloudConfig withChildFolder(ChildCloudFolderLink link) {
     final next = Map<String, ChildCloudFolderLink>.from(childFolders);
@@ -490,6 +606,13 @@ class FamilyCloudConfig {
     String? username,
     String? password,
     String? bearerToken,
+    String? oauthRefreshToken,
+    DateTime? oauthTokenExpiresAt,
+    bool clearOAuthTokenExpiresAt = false,
+    List<String>? oauthScopes,
+    String? rootFolderId,
+    String? rootFolderName,
+    String? rootFolderShareUrl,
     String? familyName,
     bool? wifiOnly,
     Map<String, ChildCloudFolderLink>? childFolders,
@@ -502,6 +625,14 @@ class FamilyCloudConfig {
       username: username ?? this.username,
       password: password ?? this.password,
       bearerToken: bearerToken ?? this.bearerToken,
+      oauthRefreshToken: oauthRefreshToken ?? this.oauthRefreshToken,
+      oauthTokenExpiresAt: clearOAuthTokenExpiresAt
+          ? null
+          : (oauthTokenExpiresAt ?? this.oauthTokenExpiresAt),
+      oauthScopes: oauthScopes ?? this.oauthScopes,
+      rootFolderId: rootFolderId ?? this.rootFolderId,
+      rootFolderName: rootFolderName ?? this.rootFolderName,
+      rootFolderShareUrl: rootFolderShareUrl ?? this.rootFolderShareUrl,
       familyName: familyName ?? this.familyName,
       wifiOnly: wifiOnly ?? this.wifiOnly,
       childFolders: childFolders ?? this.childFolders,
@@ -516,6 +647,15 @@ class FamilyCloudConfig {
         'username': username,
         'password': password,
         'bearerToken': bearerToken,
+        if (oauthRefreshToken.isNotEmpty)
+          'oauthRefreshToken': oauthRefreshToken,
+        if (oauthTokenExpiresAt != null)
+          'oauthTokenExpiresAt': oauthTokenExpiresAt!.toUtc().toIso8601String(),
+        if (oauthScopes.isNotEmpty) 'oauthScopes': oauthScopes,
+        if (rootFolderId.isNotEmpty) 'rootFolderId': rootFolderId,
+        if (rootFolderName.isNotEmpty) 'rootFolderName': rootFolderName,
+        if (rootFolderShareUrl.isNotEmpty)
+          'rootFolderShareUrl': rootFolderShareUrl,
         'familyName': familyName,
         'wifiOnly': wifiOnly,
         'childFolders': {
@@ -543,6 +683,8 @@ class FamilyCloudConfig {
       }
     }
 
+    final rawScopes = (json['oauthScopes'] as List?) ?? const [];
+
     return FamilyCloudConfig(
       enabled: (json['enabled'] as bool?) ?? false,
       providerType: providerType,
@@ -551,6 +693,14 @@ class FamilyCloudConfig {
       username: (json['username'] ?? '').toString(),
       password: (json['password'] ?? '').toString(),
       bearerToken: (json['bearerToken'] ?? '').toString(),
+      oauthRefreshToken: (json['oauthRefreshToken'] ?? '').toString(),
+      oauthTokenExpiresAt: json['oauthTokenExpiresAt'] != null
+          ? DateTime.tryParse(json['oauthTokenExpiresAt'].toString())
+          : null,
+      oauthScopes: rawScopes.map((e) => e.toString()).toList(),
+      rootFolderId: (json['rootFolderId'] ?? '').toString(),
+      rootFolderName: (json['rootFolderName'] ?? '').toString(),
+      rootFolderShareUrl: (json['rootFolderShareUrl'] ?? '').toString(),
       familyName: (json['familyName'] ?? 'Our Family Folder').toString(),
       wifiOnly: (json['wifiOnly'] as bool?) ?? true,
       childFolders: childFolders,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/kid_profile.dart';
@@ -18,6 +20,7 @@ class QuickSaveStudioScreen extends StatefulWidget {
     required this.profiles,
     required this.repository,
     this.voiceRecorder,
+    this.voicePlayer,
     this.onCustomize,
   });
 
@@ -25,6 +28,7 @@ class QuickSaveStudioScreen extends StatefulWidget {
   final List<KidProfile> profiles;
   final ParentStudioRepository repository;
   final StudioVoiceRecorder? voiceRecorder;
+  final StudioVoicePlayer? voicePlayer;
   final Future<ParentStudioCardManifest?> Function(
     BuildContext context,
     ParentStudioCardManifest draftManifest,
@@ -39,6 +43,9 @@ class QuickSaveStudioScreen extends StatefulWidget {
 class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   final TextEditingController _titleController = TextEditingController();
   late final StudioVoiceRecorder _recorder;
+  late final bool _ownsRecorder;
+  late final StudioVoicePlayer _voicePlayer;
+  late final bool _ownsVoicePlayer;
 
   List<String> _recipients = const [ParentStudioCardManifest.allKidsRecipient];
   RecordedVoiceClip? _voiceLabel;
@@ -49,11 +56,27 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   @override
   void initState() {
     super.initState();
-    _recorder = widget.voiceRecorder ?? LocalFallbackVoiceRecorder();
+    _ownsRecorder = widget.voiceRecorder == null;
+    _recorder = widget.voiceRecorder ?? PlatformStudioVoiceRecorder();
+    _ownsVoicePlayer = widget.voicePlayer == null;
+    _voicePlayer = widget.voicePlayer ?? PlatformStudioVoicePlayer();
+  }
+
+  @override
+  void deactivate() {
+    unawaited(_voicePlayer.stop());
+    super.deactivate();
   }
 
   @override
   void dispose() {
+    unawaited(_voicePlayer.stop());
+    if (_ownsVoicePlayer) {
+      unawaited(_voicePlayer.dispose());
+    }
+    if (_ownsRecorder) {
+      unawaited(_recorder.dispose());
+    }
     _titleController.dispose();
     super.dispose();
   }
@@ -69,8 +92,9 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
     final now = DateTime.now().toUtc();
     final id = 'studio_${now.microsecondsSinceEpoch}';
     final mediaFile = 'media${widget.media.extension}';
-    final voiceFile =
-        _voiceLabel != null ? 'audio/voice_label${_voiceLabel!.extension}' : null;
+    final voiceFile = _voiceLabel != null
+        ? 'audio/voice_label${_voiceLabel!.extension}'
+        : null;
 
     return ParentStudioCardManifest(
       id: id,
@@ -100,14 +124,29 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
         _voiceLabel = clip;
       });
     } else {
+      await _voicePlayer.stop();
       await _recorder.startRecording();
       if (!mounted) return;
       setState(() => _recording = true);
     }
   }
 
+  Future<void> _toggleVoicePlayback() async {
+    final clip = _voiceLabel;
+    if (clip == null) return;
+    if (_voicePlayer.isPlaying) {
+      await _voicePlayer.stop();
+      return;
+    }
+    await _voicePlayer.playClip(clip);
+  }
+
   Future<void> _saveQuick() async {
     if (_saving || _exceedsCap) return;
+    await _voicePlayer.stop();
+    if (_recorder.isRecording) {
+      await _recorder.cancelRecording();
+    }
     setState(() {
       _saving = true;
       _errorText = null;
@@ -127,7 +166,7 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
       setState(() {
         _saving = false;
         _errorText =
-            'Bucket 2 (Parent Studio) storage cap reached. Increase your cap in Controls or delete older cards.';
+            'Your Family Offline Cards storage cap reached. Increase your cap in Controls or delete older cards.';
       });
     } catch (err) {
       if (!mounted) return;
@@ -141,6 +180,8 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   Future<void> _openStudioEditor() async {
     final handler = widget.onCustomize;
     if (handler == null) return;
+    await _voicePlayer.stop();
+    if (!mounted) return;
     final draft = _buildDraftManifest();
     final saved = await handler(
       context,
@@ -156,189 +197,221 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   @override
   Widget build(BuildContext context) {
     final isPhoto = widget.media.type == StudioCardType.photo;
-    final sizeMb = (widget.media.bytes.length / (1024 * 1024)).toStringAsFixed(2);
+    final sizeMb =
+        (widget.media.bytes.length / (1024 * 1024)).toStringAsFixed(2);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          isPhoto ? 'Quick Save Photo' : 'Quick Save Video',
-          style: const TextStyle(fontWeight: FontWeight.w800),
+    return PopScope(
+      onPopInvokedWithResult: (_, _) {
+        unawaited(_voicePlayer.stop());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            isPhoto ? 'Quick Save Photo' : 'Quick Save Video',
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
         ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // Media preview header
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Container(
-              height: 200,
-              color: const Color(0xFF111827),
-              alignment: Alignment.center,
-              child: isPhoto
-                  ? Image.memory(
-                      widget.media.bytes,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      height: double.infinity,
-                      errorBuilder: (_, _, _) => const Icon(
-                        Icons.photo_rounded,
-                        size: 56,
-                        color: Colors.white54,
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            // Media preview header
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                height: 200,
+                color: const Color(0xFF111827),
+                alignment: Alignment.center,
+                child: isPhoto
+                    ? Image.memory(
+                        widget.media.bytes,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        errorBuilder: (_, _, _) => const Icon(
+                          Icons.photo_rounded,
+                          size: 56,
+                          color: Colors.white54,
+                        ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.videocam_rounded,
+                            size: 56,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            widget.media.filename,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            '$sizeMb MB',
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                        ],
                       ),
-                    )
-                  : Column(
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('quick-save-title'),
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Short title (optional)',
+                hintText: 'e.g. Grandma’s Puppy or Park Slide',
+                border: OutlineInputBorder(),
+              ),
+              textCapitalization: TextCapitalization.sentences,
+            ),
+            const SizedBox(height: 12),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _voicePlayer.playingListenable,
+                builder: (context, isPlayingVoice, _) {
+                  return ListTile(
+                    leading: Icon(
+                      _recording
+                          ? Icons.stop_circle_rounded
+                          : Icons.mic_rounded,
+                      color:
+                          _recording ? Colors.red : const Color(0xFF4F46E5),
+                    ),
+                    title: Text(
+                      _recording
+                          ? 'Recording voice label…'
+                          : _voiceLabel != null
+                              ? 'Voice label recorded (${(_voiceLabel!.durationMs / 1000).toStringAsFixed(1)}s)'
+                              : 'Optional voice label',
+                    ),
+                    subtitle: const Text('Tap to record a short greeting'),
+                    trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.videocam_rounded,
-                          size: 56,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          widget.media.filename,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
+                        if (_voiceLabel != null && !_recording) ...[
+                          IconButton(
+                            key: const ValueKey('quick-save-play-voice-btn'),
+                            tooltip: isPlayingVoice
+                                ? 'Stop voice label'
+                                : 'Play voice label',
+                            icon: Icon(
+                              isPlayingVoice
+                                  ? Icons.stop_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: const Color(0xFF4F46E5),
+                            ),
+                            onPressed: _toggleVoicePlayback,
                           ),
-                        ),
-                        Text(
-                          '$sizeMb MB',
-                          style: const TextStyle(color: Colors.white70),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: 'Remove voice label',
+                            onPressed: () async {
+                              await _voicePlayer.stop();
+                              if (!mounted) return;
+                              setState(() => _voiceLabel = null);
+                            },
+                          ),
+                        ],
+                        FilledButton.tonal(
+                          key: const ValueKey('quick-save-record-voice-btn'),
+                          onPressed: _toggleVoiceRecording,
+                          child: Text(_recording ? 'Stop' : 'Record'),
                         ),
                       ],
                     ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('quick-save-title'),
-            controller: _titleController,
-            decoration: const InputDecoration(
-              labelText: 'Short title (optional)',
-              hintText: 'e.g. Grandma’s Puppy or Park Slide',
-              border: OutlineInputBorder(),
-            ),
-            textCapitalization: TextCapitalization.sentences,
-          ),
-          const SizedBox(height: 12),
-          Card(
-            margin: EdgeInsets.zero,
-            child: ListTile(
-              leading: Icon(
-                _recording
-                    ? Icons.stop_circle_rounded
-                    : Icons.mic_rounded,
-                color: _recording ? Colors.red : const Color(0xFF4F46E5),
-              ),
-              title: Text(
-                _recording
-                    ? 'Recording voice label…'
-                    : _voiceLabel != null
-                        ? 'Voice label recorded (${(_voiceLabel!.durationMs / 1000).toStringAsFixed(1)}s)'
-                        : 'Optional voice label',
-              ),
-              subtitle: const Text('Tap to record a short greeting'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_voiceLabel != null && !_recording)
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Remove voice label',
-                      onPressed: () => setState(() => _voiceLabel = null),
-                    ),
-                  FilledButton.tonal(
-                    onPressed: _toggleVoiceRecording,
-                    child: Text(_recording ? 'Stop' : 'Record'),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            'Who should see this card?',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          RecipientSelector(
-            profiles: widget.profiles,
-            selectedRecipientIds: _recipients,
-            onChanged: (next) => setState(() => _recipients = next),
-          ),
-          if (_exceedsCap || _errorText != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFFCA5A5)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.warning_amber_rounded, color: Color(0xFFB91C1C)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _errorText ??
-                          'This card would exceed your Bucket 2 Parent Studio cap. Raise the cap in Controls or remove an older card.',
-                      style: const TextStyle(
-                        color: Color(0xFF991B1B),
-                        fontWeight: FontWeight.w600,
+            const SizedBox(height: 20),
+            const Text(
+              'Who should see this card?',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            RecipientSelector(
+              profiles: widget.profiles,
+              selectedRecipientIds: _recipients,
+              onChanged: (next) => setState(() => _recipients = next),
+            ),
+            if (_exceedsCap || _errorText != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        color: Color(0xFFB91C1C)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _errorText ??
+                            'This card would exceed your Your Family Offline Cards cap. Raise the cap in Controls or remove an older card.',
+                        style: const TextStyle(
+                          color: Color(0xFF991B1B),
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            key: const ValueKey('quick-save-submit'),
-            onPressed: (_saving || _exceedsCap) ? null : _saveQuick,
-            icon: _saving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.check_circle_rounded),
-            label: Text(_saving ? 'Saving…' : 'Save to Feed'),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              textStyle: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          if (widget.onCustomize != null) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const ValueKey('quick-save-customize'),
-              onPressed: _saving ? null : _openStudioEditor,
-              icon: const Icon(Icons.auto_awesome_rounded),
-              label: Text(
-                isPhoto
-                    ? 'Customize / Make It Fun (Photo Studio)'
-                    : 'Customize / Make It Fun (Video Studio)',
-              ),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 14),
+            ],
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              key: const ValueKey('quick-save-submit'),
+              onPressed: (_saving || _exceedsCap) ? null : _saveQuick,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_rounded),
+              label: Text(_saving ? 'Saving…' : 'Save to Feed'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 textStyle: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),
+            if (widget.onCustomize != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const ValueKey('quick-save-customize'),
+                onPressed: _saving ? null : _openStudioEditor,
+                icon: const Icon(Icons.auto_awesome_rounded),
+                label: Text(
+                  isPhoto
+                      ? 'Customize / Make It Fun (Photo Studio)'
+                      : 'Customize / Make It Fun (Video Studio)',
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  textStyle: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
