@@ -272,8 +272,29 @@ void main() {
 
     test('bundled sample cards are all reviewed and cover ages 2-8', () {
       final counts = LevelCounts.fromCards(LearningCard.bundledSamples);
+      expect(counts.total, 20);
       expect(counts.total, LearningCard.bundledSamples.length);
-      expect(counts.byAgeRange, {'2-8': LearningCard.bundledSamples.length});
+      for (var age = 2; age <= 8; age++) {
+        expect(
+          LevelCounts.countForAge(LearningCard.bundledSamples, age),
+          greaterThan(0),
+          reason: 'No bundled demo card covers age $age',
+        );
+      }
+      for (final card in LearningCard.bundledSamples) {
+        expect(card.ageSet, isNotNull, reason: card.id);
+        expect(
+          LearningCard.isContiguous(card.ageSet!),
+          isTrue,
+          reason: '${card.id} age_set must be contiguous',
+        );
+        expect(card.ageSet!.first, greaterThanOrEqualTo(2));
+        expect(card.ageSet!.last, lessThanOrEqualTo(8));
+      }
+      expect(
+        PresentationEngine.seriesAgeMismatches(LearningCard.bundledSamples),
+        isEmpty,
+      );
     });
   });
 }
