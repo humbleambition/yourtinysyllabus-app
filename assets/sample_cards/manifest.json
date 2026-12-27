@@ -1,0 +1,770 @@
+{
+  "schema_version": 1,
+  "pack_id": "bundled_demo_v1",
+  "version": 1,
+  "min_app_version": "1.0.0",
+  "generated_at": "2026-12-17T00:00:00Z",
+  "cards": [
+    {
+      "id": "72-balloon-liftoff",
+      "state": "library",
+      "title": "Balloon Lift-off!",
+      "localized_titles": {
+        "en": "Balloon Lift-off!"
+      },
+      "topic": "motor_skills",
+      "family": "play",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 39,
+      "min_app_version": "1.0.0",
+      "format": "launch",
+      "format_version": 2,
+      "mechanic": "tap",
+      "graduation_key": "launch",
+      "look": "2d",
+      "approved": "2026-12-17",
+      "bundle_path": "cards/72-balloon-liftoff_9907a1d2.zip",
+      "size_bytes": 1428338,
+      "sha256": "9907a1d2b8a4bec733f05895e5cc61e5e288d78d2801ea4c941a6dba07db23c9",
+      "checksum": "9907a1d2"
+    },
+    {
+      "id": "ag-yawn-chain",
+      "state": "library",
+      "title": "Why Yawns Spread",
+      "localized_titles": {
+        "en": "Why Yawns Spread"
+      },
+      "topic": "nature",
+      "family": "nature",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        2,
+        3,
+        4
+      ],
+      "min_age": 2,
+      "max_age": 4,
+      "age_range": "2-4",
+      "difficulty_level": 1,
+      "age_source": "baseline",
+      "estimated_seconds": 44,
+      "min_app_version": "1.0.0",
+      "format": "why_chain",
+      "format_version": 2,
+      "mechanic": "tap",
+      "graduation_key": "why_chain",
+      "look": "2d",
+      "approved": "2026-12-17",
+      "bundle_path": "cards/ag-yawn-chain_d2bf2a85.zip",
+      "size_bytes": 1882087,
+      "sha256": "d2bf2a851dcdb25c3889325814d6650c28e762f4789866765bb411e2fdffe7c7",
+      "checksum": "d2bf2a85"
+    },
+    {
+      "id": "13-which-one-is",
+      "state": "library",
+      "title": "Which One Is It?",
+      "localized_titles": {
+        "en": "Which One Is It?"
+      },
+      "topic": "nature",
+      "family": "nature",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        2,
+        3,
+        4
+      ],
+      "min_age": 2,
+      "max_age": 4,
+      "age_range": "2-4",
+      "difficulty_level": 1,
+      "age_source": "baseline",
+      "estimated_seconds": 60,
+      "min_app_version": "1.0.0",
+      "format": "which_one_is",
+      "format_version": 4,
+      "mechanic": "choose",
+      "graduation_key": "which_one_is",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/13-which-one-is_da6e7c84.zip",
+      "size_bytes": 2510517,
+      "sha256": "da6e7c84fa4d352ecabc30187a60abdbaa4b230cee51d48e498524d0a2e59182",
+      "checksum": "da6e7c84"
+    },
+    {
+      "id": "77-find-the-mom",
+      "state": "library",
+      "title": "Who Is My Mommy?",
+      "localized_titles": {
+        "en": "Who Is My Mommy?"
+      },
+      "topic": "nature",
+      "family": "nature",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 40,
+      "min_app_version": "1.0.0",
+      "format": "drag_match",
+      "format_version": 3,
+      "mechanic": "drag",
+      "graduation_key": "drag_match",
+      "look": "real",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/77-find-the-mom_2b4f036c.zip",
+      "size_bytes": 2689943,
+      "sha256": "2b4f036c0da24da579cc2d797f4b6cea07d81a40fea112d830b4da6cf7afa93e",
+      "checksum": "2b4f036c"
+    },
+    {
+      "id": "16-shoes-on",
+      "state": "library",
+      "title": "Shoes On!",
+      "localized_titles": {
+        "en": "Shoes On!"
+      },
+      "topic": "motor_skills",
+      "family": "care",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 42,
+      "min_app_version": "1.0.0",
+      "format": "dress_steps",
+      "format_version": 3,
+      "mechanic": "swipe",
+      "graduation_key": "dress_steps",
+      "look": "3d",
+      "approved": "2026-12-08",
+      "bundle_path": "cards/16-shoes-on_80b42676.zip",
+      "size_bytes": 2923788,
+      "sha256": "80b4267613c89a6a340f126f3204026735c3de33f14dccd6ace2a8fd49764117",
+      "checksum": "80b42676"
+    },
+    {
+      "id": "67-gear-train",
+      "state": "library",
+      "title": "The Missing Gear",
+      "localized_titles": {
+        "en": "The Missing Gear"
+      },
+      "topic": "nature",
+      "family": "machines",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 42,
+      "min_app_version": "1.0.0",
+      "format": "gear_train_crank",
+      "format_version": 1,
+      "mechanic": "crank",
+      "graduation_key": "gear_train_crank",
+      "look": "threejs",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/67-gear-train_35d55811.zip",
+      "size_bytes": 1545218,
+      "sha256": "35d55811f8392fd22bf7020a98d3208fd9739edd0e54f70b9b0860fe5bf02542",
+      "checksum": "35d55811"
+    },
+    {
+      "id": "54-bus-hop",
+      "state": "library",
+      "title": "The Bus Hop",
+      "localized_titles": {
+        "en": "The Bus Hop"
+      },
+      "topic": "numbers",
+      "family": "math",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 60,
+      "min_app_version": "1.0.0",
+      "format": "bus_hop_combine",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "bus_hop_combine",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "ladder": {
+        "id": "math-bus-hop-combine",
+        "level": 5,
+        "needs": []
+      },
+      "bundle_path": "cards/54-bus-hop_7df0559d.zip",
+      "size_bytes": 2308964,
+      "sha256": "7df0559de5ecfa7daea93604a8e1b08804f2dfe1ce336755397328c7af4aa93d",
+      "checksum": "7df0559d"
+    },
+    {
+      "id": "29-light-candle",
+      "state": "library",
+      "title": "A Candle in the Dark",
+      "localized_titles": {
+        "en": "A Candle in the Dark"
+      },
+      "topic": "nature",
+      "family": "machines",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 41,
+      "min_app_version": "1.0.0",
+      "format": "evolution_spot_diff",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "evolution_spot_diff",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "series_id": "how_lights_changed",
+      "series_index": 1,
+      "series_total": 4,
+      "bundle_path": "cards/29-light-candle_d711e942.zip",
+      "size_bytes": 2228430,
+      "sha256": "d711e942c94a8331856d3c23274e819e6d21337e8a6d9dcdc014111a727f51c7",
+      "checksum": "d711e942"
+    },
+    {
+      "id": "30-light-lantern",
+      "state": "library",
+      "title": "What Changed? The Lantern",
+      "localized_titles": {
+        "en": "What Changed? The Lantern"
+      },
+      "topic": "nature",
+      "family": "machines",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 51,
+      "min_app_version": "1.0.0",
+      "format": "evolution_spot_diff",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "evolution_spot_diff",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "series_id": "how_lights_changed",
+      "series_index": 2,
+      "series_total": 4,
+      "bundle_path": "cards/30-light-lantern_b5380f8b.zip",
+      "size_bytes": 2378260,
+      "sha256": "b5380f8ba33a672af5db273d678c56f5022ef4c2fa9f4d39f6ea937331f0d0a4",
+      "checksum": "b5380f8b"
+    },
+    {
+      "id": "31-light-switch",
+      "state": "library",
+      "title": "What Changed? The Light Switch",
+      "localized_titles": {
+        "en": "What Changed? The Light Switch"
+      },
+      "topic": "nature",
+      "family": "machines",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 42,
+      "min_app_version": "1.0.0",
+      "format": "evolution_spot_diff",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "evolution_spot_diff",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "series_id": "how_lights_changed",
+      "series_index": 3,
+      "series_total": 4,
+      "bundle_path": "cards/31-light-switch_e0e9e94f.zip",
+      "size_bytes": 2234406,
+      "sha256": "e0e9e94fec3a369b823f390677ac281c02fba11d81315dd5620bc5c4a7f7bc80",
+      "checksum": "e0e9e94f"
+    },
+    {
+      "id": "32-light-voice",
+      "state": "library",
+      "title": "What Changed? A Lamp That Listens",
+      "localized_titles": {
+        "en": "What Changed? A Lamp That Listens"
+      },
+      "topic": "nature",
+      "family": "machines",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        3,
+        4,
+        5
+      ],
+      "min_age": 3,
+      "max_age": 5,
+      "age_range": "3-5",
+      "difficulty_level": 2,
+      "age_source": "baseline",
+      "estimated_seconds": 59,
+      "min_app_version": "1.0.0",
+      "format": "evolution_spot_diff",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "evolution_spot_diff",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "series_id": "how_lights_changed",
+      "series_index": 4,
+      "series_total": 4,
+      "bundle_path": "cards/32-light-voice_d6375ad8.zip",
+      "size_bytes": 2620815,
+      "sha256": "d6375ad85ed126d4b6d1643445ccb11d6efb22349d347444e21ef96465409026",
+      "checksum": "d6375ad8"
+    },
+    {
+      "id": "69-count-sheep",
+      "state": "library",
+      "title": "The Great Sheep Escape",
+      "localized_titles": {
+        "en": "The Great Sheep Escape"
+      },
+      "topic": "numbers",
+      "family": "math",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        4,
+        5,
+        6
+      ],
+      "min_age": 4,
+      "max_age": 6,
+      "age_range": "4-6",
+      "difficulty_level": 3,
+      "age_source": "baseline",
+      "estimated_seconds": 58,
+      "min_app_version": "1.0.0",
+      "format": "tap_to_count",
+      "format_version": 3,
+      "mechanic": "tap",
+      "graduation_key": "tap_to_count",
+      "look": "2d",
+      "approved": "2026-12-17",
+      "bundle_path": "cards/69-count-sheep_24aef995.zip",
+      "size_bytes": 2170110,
+      "sha256": "24aef9950d409d17e6ed75a9afcea4cb6fb9c25b5c9cbaca282e5e33960e900b",
+      "checksum": "24aef995"
+    },
+    {
+      "id": "ag-doubling-dots",
+      "state": "library",
+      "title": "Doubling Fireflies",
+      "localized_titles": {
+        "en": "Doubling Fireflies"
+      },
+      "topic": "numbers",
+      "family": "math",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        4,
+        5,
+        6
+      ],
+      "min_age": 4,
+      "max_age": 6,
+      "age_range": "4-6",
+      "difficulty_level": 3,
+      "age_source": "baseline",
+      "estimated_seconds": 41,
+      "min_app_version": "1.0.0",
+      "format": "tap_to_count",
+      "format_version": 3,
+      "mechanic": "tap",
+      "graduation_key": "tap_to_count",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/ag-doubling-dots_865315c6.zip",
+      "size_bytes": 1465922,
+      "sha256": "865315c67d65bf7da15010e7340738326565436e459a8f475c597eeb0f3a6f99",
+      "checksum": "865315c6"
+    },
+    {
+      "id": "76-pairs-silly-hats",
+      "state": "library",
+      "title": "Who Stole My Hat?",
+      "localized_titles": {
+        "en": "Who Stole My Hat?"
+      },
+      "topic": "motor_skills",
+      "family": "play",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        4,
+        5,
+        6
+      ],
+      "min_age": 4,
+      "max_age": 6,
+      "age_range": "4-6",
+      "difficulty_level": 3,
+      "age_source": "baseline",
+      "estimated_seconds": 42,
+      "min_app_version": "1.0.0",
+      "format": "memory_pairs",
+      "format_version": 2,
+      "mechanic": "tap",
+      "graduation_key": "memory_pairs",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/76-pairs-silly-hats_9543dbc0.zip",
+      "size_bytes": 1662527,
+      "sha256": "9543dbc04160679bf87c7c0e074b422d3ce6d4f51a9e82fe644252410a88f8fb",
+      "checksum": "9543dbc0"
+    },
+    {
+      "id": "84-trace-six",
+      "state": "library",
+      "title": "Duck Down the Six",
+      "localized_titles": {
+        "en": "Duck Down the Six"
+      },
+      "topic": "numbers",
+      "family": "math",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        4,
+        5,
+        6
+      ],
+      "min_age": 4,
+      "max_age": 6,
+      "age_range": "4-6",
+      "difficulty_level": 3,
+      "age_source": "baseline",
+      "estimated_seconds": 43,
+      "min_app_version": "1.0.0",
+      "format": "trace_it",
+      "format_version": 2,
+      "mechanic": "trace",
+      "graduation_key": "trace_it",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/84-trace-six_b669bf3b.zip",
+      "size_bytes": 1520530,
+      "sha256": "b669bf3bcf27a16e358ff4ec3a7e0b4259637b406b1bc8b130f8644ea55fb01f",
+      "checksum": "b669bf3b"
+    },
+    {
+      "id": "41-silent-sign-machine",
+      "state": "library",
+      "title": "The Silent Sign Machine",
+      "localized_titles": {
+        "en": "The Silent Sign Machine"
+      },
+      "topic": "music",
+      "family": "read-en",
+      "languages": [
+        "en",
+        "es"
+      ],
+      "age_set": [
+        4,
+        5,
+        6
+      ],
+      "min_age": 4,
+      "max_age": 6,
+      "age_range": "4-6",
+      "difficulty_level": 3,
+      "age_source": "baseline",
+      "estimated_seconds": 46,
+      "min_app_version": "1.0.0",
+      "format": "silent_sign_machine",
+      "format_version": 1,
+      "mechanic": "choose",
+      "graduation_key": "silent_sign_machine",
+      "look": "threejs",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/41-silent-sign-machine_2d9960d8.zip",
+      "size_bytes": 1434997,
+      "sha256": "2d9960d8f3d9ab0e263b5a3df5b9bf72e1a31354cd6e6014ff0a9bcd812daa28",
+      "checksum": "2d9960d8"
+    },
+    {
+      "id": "55-reverse-machine",
+      "state": "library",
+      "title": "The Backwards Machine",
+      "localized_titles": {
+        "en": "The Backwards Machine"
+      },
+      "topic": "numbers",
+      "family": "math",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        5,
+        6
+      ],
+      "min_age": 5,
+      "max_age": 6,
+      "age_range": "5-6",
+      "difficulty_level": 4,
+      "age_source": "prereq_floor",
+      "estimated_seconds": 50,
+      "min_app_version": "1.0.0",
+      "format": "function_machine_reverse",
+      "format_version": 1,
+      "mechanic": "choose",
+      "graduation_key": "function_machine_reverse",
+      "look": "threejs",
+      "approved": "2026-12-16",
+      "ladder": {
+        "id": "math-function-reverse",
+        "level": 6,
+        "needs": [
+          "math-bus-hop-combine"
+        ]
+      },
+      "bundle_path": "cards/55-reverse-machine_bcaf2db6.zip",
+      "size_bytes": 1860807,
+      "sha256": "bcaf2db6a4a36316b4cc68269411fdb44d554af6a0154a0ac0fade10b3dd959f",
+      "checksum": "bcaf2db6"
+    },
+    {
+      "id": "27-maze-pup-home",
+      "state": "library",
+      "title": "Help Pup Find Mom",
+      "localized_titles": {
+        "en": "Help Pup Find Mom"
+      },
+      "topic": "motor_skills",
+      "family": "play",
+      "languages": [
+        "en",
+        "zh-TW",
+        "es"
+      ],
+      "age_set": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "min_age": 5,
+      "max_age": 8,
+      "age_range": "5-8",
+      "difficulty_level": 4,
+      "age_source": "baseline",
+      "estimated_seconds": 40,
+      "min_app_version": "1.0.0",
+      "format": "route_puzzle",
+      "format_version": 2,
+      "mechanic": "drag",
+      "graduation_key": "route_puzzle",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/27-maze-pup-home_8a08d7cd.zip",
+      "size_bytes": 1620757,
+      "sha256": "8a08d7cd743ca788c029d1137dac825c0287bea57b2db59c5d3807564de0cd17",
+      "checksum": "8a08d7cd"
+    },
+    {
+      "id": "88-camino-casa",
+      "state": "library",
+      "title": "El camino a casa",
+      "localized_titles": {
+        "en": "El camino a casa"
+      },
+      "topic": "music",
+      "family": "read-es",
+      "languages": [
+        "es"
+      ],
+      "age_set": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "min_age": 5,
+      "max_age": 8,
+      "age_range": "5-8",
+      "difficulty_level": 4,
+      "age_source": "baseline",
+      "estimated_seconds": 55,
+      "min_app_version": "1.0.0",
+      "format": "syllable_bridge_hopper",
+      "format_version": 1,
+      "mechanic": "tap",
+      "graduation_key": "syllable_bridge_hopper",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/88-camino-casa_84ecbd63.zip",
+      "size_bytes": 1408982,
+      "sha256": "84ecbd639abb7cfd74f600eadb3997eacbbc63be13cd7e64f07263dd2a016242",
+      "checksum": "84ecbd63"
+    },
+    {
+      "id": "85-door-dog",
+      "state": "library",
+      "title": "Who Is Knocking at the Door?",
+      "localized_titles": {
+        "en": "Who Is Knocking at the Door?"
+      },
+      "topic": "music",
+      "family": "read-zh",
+      "languages": [
+        "zh-TW"
+      ],
+      "age_set": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "min_age": 5,
+      "max_age": 8,
+      "age_range": "5-8",
+      "difficulty_level": 4,
+      "age_source": "baseline",
+      "estimated_seconds": 60,
+      "min_app_version": "1.0.0",
+      "format": "hanzi_pictograph_morph",
+      "format_version": 1,
+      "mechanic": "watch",
+      "graduation_key": "hanzi_pictograph_morph",
+      "look": "2d",
+      "approved": "2026-12-16",
+      "bundle_path": "cards/85-door-dog_e4251812.zip",
+      "size_bytes": 1131762,
+      "sha256": "e425181296b6e03e59817d993dbfa08cdd0cd127bccd392006255528fbb735a3",
+      "checksum": "e4251812"
+    }
+  ]
+}

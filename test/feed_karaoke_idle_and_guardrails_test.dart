@@ -107,16 +107,50 @@ void main() {
     });
 
     test('only the built-in core samples may omit state, and they are checked at build time', () {
-      expect(LearningCard.bundledSamples, isNotEmpty);
+      const removedStarterIds = {
+        'card_en_colors',
+        'card_zhtw_animals',
+        'card_es_numbers',
+        'card_drag_star',
+      };
+      final manifest = jsonDecode(
+        File('assets/sample_cards/manifest.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final manifestById = <String, Map<String, dynamic>>{
+        for (final entry in (manifest['cards'] as List).whereType<Map>())
+          entry['id'].toString(): Map<String, dynamic>.from(entry),
+      };
+
+      expect(LearningCard.bundledSamples.length, 20);
       for (final sample in LearningCard.bundledSamples) {
+        expect(removedStarterIds.contains(sample.id), isFalse, reason: sample.id);
         expect(sample.source, CardSourceBucket.bundledSample);
         expect(sample.status, CardReviewStatus.reviewed);
+        expect(sample.ageSet, isNotNull, reason: sample.id);
         expect(
-          File('assets/sample_cards/${sample.bundleFolder}/index.html')
-              .existsSync(),
+          LearningCard.isContiguous(sample.ageSet!),
           isTrue,
-          reason: '${sample.id} has no bundled index.html',
+          reason: '${sample.id} age_set must be contiguous',
         );
+        expect(sample.ageSet!.first, greaterThanOrEqualTo(2));
+        expect(sample.ageSet!.last, lessThanOrEqualTo(8));
+
+        final entry = manifestById[sample.id];
+        expect(entry, isNotNull, reason: '${sample.id} missing from manifest');
+        expect(entry!['state'], 'library', reason: sample.id);
+        final zipFile = File('assets/sample_cards/${entry['bundle_path']}');
+        expect(zipFile.existsSync(), isTrue, reason: '${sample.id} ZIP missing');
+        final archive = ZipDecoder().decodeBytes(zipFile.readAsBytesSync());
+        final names = {for (final f in archive) if (f.isFile) f.name};
+        expect(names, contains('index.html'), reason: sample.id);
+        expect(names, contains('manifest.json'), reason: sample.id);
+        final zipManifestFile =
+            archive.firstWhere((f) => f.isFile && f.name == 'manifest.json');
+        final zipManifest = jsonDecode(
+          utf8.decode(zipManifestFile.content as List<int>),
+        ) as Map<String, dynamic>;
+        expect(zipManifest['state'], 'library', reason: sample.id);
+
         final roundTrip = LearningCard.fromJson(
           sample.toJson()
             ..remove('status')
@@ -503,7 +537,7 @@ void main() {
       expect(
         WebViewCardPool.isAllowedCardNavigationUri(
           Uri.parse(
-            'http://127.0.0.1:43210/assets/sample_cards/card_en_colors/index.html',
+            'http://127.0.0.1:43210/assets/sample_cards/72-balloon-liftoff/index.html',
           ),
           allowedPort: 43210,
         ),

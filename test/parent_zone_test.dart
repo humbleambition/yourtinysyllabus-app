@@ -53,9 +53,9 @@ void main() {
         avatar: '🐼',
         birthday: DateTime(2021, 9, 10),
         showZhuyin: true,
-        hiddenCardIds: const {'card_en_colors'},
+        hiddenCardIds: const {'72-balloon-liftoff'},
         hiddenCardLanguages: const {
-          'card_drag_star': {'es'},
+          '77-find-the-mom': {'es'},
         },
       );
       final original = AppSettings(
@@ -76,9 +76,18 @@ void main() {
       expect(loaded.offlineBankDuration, OfflineBankDuration.min60);
       expect(loaded.parentStudioCapMb, 500);
       expect(loaded.activeProfile?.name, 'Fake Child');
-      expect(loaded.activeProfile?.isCardHidden('card_en_colors', 'en'), isTrue);
-      expect(loaded.activeProfile?.isCardHidden('card_drag_star', 'es'), isTrue);
-      expect(loaded.activeProfile?.isCardHidden('card_drag_star', 'en'), isFalse);
+      expect(
+        loaded.activeProfile?.isCardHidden('72-balloon-liftoff', 'en'),
+        isTrue,
+      );
+      expect(
+        loaded.activeProfile?.isCardHidden('77-find-the-mom', 'es'),
+        isTrue,
+      );
+      expect(
+        loaded.activeProfile?.isCardHidden('77-find-the-mom', 'en'),
+        isFalse,
+      );
 
       final backupJson = store.exportBackupJson(loaded);
       final imported = store.importBackupJson(backupJson);

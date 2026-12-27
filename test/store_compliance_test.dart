@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:your_tiny_syllabus/models/kid_profile.dart';
 import 'package:your_tiny_syllabus/player/karaoke_highlighter.dart';
@@ -116,10 +118,27 @@ void main() {
         File('pubspec.yaml'),
         File('android/app/build.gradle.kts'),
       ].where((f) => f.existsSync());
-      for (final file in sources) {
+      final sampleFiles = Directory('assets/sample_cards')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .toList();
+      final textContents = <(String label, String text)>[
+        for (final file in sources)
+          (file.path, file.readAsStringSync()),
+        for (final file in sampleFiles)
+          if (file.path.endsWith('.zip'))
+            for (final entry in ZipDecoder().decodeBytes(file.readAsBytesSync()))
+              if (entry.isFile &&
+                  (entry.name.endsWith('.html') || entry.name.endsWith('.js')))
+                (
+                  '${file.path}::${entry.name}',
+                  utf8.decode(entry.content as List<int>, allowMalformed: true),
+                ),
+      ];
+      for (final (label, raw) in textContents) {
         // Comments and the About text may name what the app does NOT do.
-        final code = file
-            .readAsLinesSync()
+        final code = raw
+            .split('\n')
             .where((l) {
               final t = l.trimLeft();
               return !t.startsWith('//') && !t.startsWith("'•") && !t.startsWith('#');
@@ -127,7 +146,7 @@ void main() {
             .join('\n');
         for (final word in forbidden) {
           expect(code.contains(word), isFalse,
-              reason: '$word found in ${file.path}');
+              reason: '$word found in $label');
         }
       }
       final plist = File('ios/Runner/Info.plist').readAsStringSync();
@@ -464,10 +483,24 @@ void main() {
           f.path.endsWith('.dart') ||
           f.path.endsWith('.html') ||
           f.path.endsWith('.js'));
-      for (final file in textFiles) {
-        final match = spainOnly.firstMatch(file.readAsStringSync());
+      final textEntries = <(String label, String text)>[
+        for (final file in textFiles) (file.path, file.readAsStringSync()),
+        for (final zip in Directory('assets/sample_cards')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.zip')))
+          for (final entry in ZipDecoder().decodeBytes(zip.readAsBytesSync()))
+            if (entry.isFile &&
+                (entry.name.endsWith('.html') || entry.name.endsWith('.js')))
+              (
+                '${zip.path}::${entry.name}',
+                utf8.decode(entry.content as List<int>, allowMalformed: true),
+              ),
+      ];
+      for (final (label, text) in textEntries) {
+        final match = spainOnly.firstMatch(text);
         expect(match, isNull,
-            reason: 'Spain-only Spanish "${match?.group(0)}" in ${file.path}');
+            reason: 'Spain-only Spanish "${match?.group(0)}" in $label');
       }
 
       // Spanish words light up by syllable; zh-TW by character with Zhuyin.
@@ -565,44 +598,102 @@ void main() {
         '录',
       ];
 
-      final sampleDir = Directory('assets/sample_cards');
-      final htmlFiles = sampleDir
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.html'))
-          .toList();
-      expect(htmlFiles.length, 4);
-
-      for (final file in htmlFiles) {
-        final html = file.readAsStringSync();
-        expect(html.contains('http://'), isFalse, reason: file.path);
-        expect(html.contains('https://'), isFalse, reason: file.path);
-        expect(html.contains('meta http-equiv="refresh"'), isFalse, reason: file.path);
-        expect(html.contains('window.open'), isFalse, reason: file.path);
-        expect(html.contains('location.href'), isFalse, reason: file.path);
-        expect(html.contains('ytsOnKaraokeProgress'), isTrue, reason: file.path);
-        expect(html.contains('yts:idle'), isTrue, reason: file.path);
-        for (final ch in simplifiedOnlyChars) {
-          expect(
-            html.contains(ch),
-            isFalse,
-            reason: 'Simplified char "$ch" found in ${file.path}',
-          );
-        }
+      final cardsDir = Directory('assets/sample_cards/cards');
+      for (final oldFolder in const [
+        'card_en_colors',
+        'card_zhtw_animals',
+        'card_es_numbers',
+        'card_drag_star',
+      ]) {
+        expect(
+          Directory('assets/sample_cards/$oldFolder').existsSync(),
+          isFalse,
+          reason: 'Removed starter folder $oldFolder must not remain',
+        );
       }
 
-      final zhCard = File('assets/sample_cards/card_zhtw_animals/index.html')
-          .readAsStringSync();
-      expect(zhCard, contains('hide-zhuyin'));
-      expect(zhCard, contains('rt class="zhuyin"'));
+      final zipFiles = cardsDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.zip'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      expect(zipFiles.length, 20);
 
-      final dragCard = File('assets/sample_cards/card_drag_star/index.html')
-          .readAsStringSync();
-      expect(dragCard, contains('hide-zhuyin'));
-      expect(dragCard, contains('lock_swipe'));
-      expect(dragCard, contains('unlock_swipe'));
-      expect(dragCard, contains("lang === 'zh-TW'"));
-      expect(dragCard, contains("COPY = {"));
+      final spainOnly = RegExp(
+        r'\b(vosotr[oa]s|vuestr[oa]s?|os\s+gusta|ordenador|zumo|vale\b)',
+        caseSensitive: false,
+      );
+      final refPattern = RegExp(r'''(?:src|href)="([^"]+)"''');
+
+      for (final zipFile in zipFiles) {
+        final archive = ZipDecoder().decodeBytes(zipFile.readAsBytesSync());
+        final byName = <String, ArchiveFile>{
+          for (final entry in archive)
+            if (entry.isFile) entry.name: entry,
+        };
+        expect(byName.containsKey('index.html'), isTrue, reason: zipFile.path);
+        expect(
+          byName.containsKey('_shared/yts-core.js'),
+          isTrue,
+          reason: zipFile.path,
+        );
+
+        final html = utf8.decode(byName['index.html']!.content as List<int>);
+        for (final match in refPattern.allMatches(html)) {
+          final rawRef = match.group(1)!;
+          final normRef =
+              rawRef.startsWith('./') ? rawRef.substring(2) : rawRef;
+          expect(
+            byName.containsKey(normRef),
+            isTrue,
+            reason: 'Unresolved ref "$rawRef" in ${zipFile.path}/index.html',
+          );
+        }
+
+        final core =
+            utf8.decode(byName['_shared/yts-core.js']!.content as List<int>);
+        expect(core, contains('yts-karaoke'), reason: zipFile.path);
+        expect(core, contains('yts-zy'), reason: zipFile.path);
+        expect(core, contains("qs.get('zhuyin')"), reason: zipFile.path);
+        expect(core, contains('zh-TW'), reason: zipFile.path);
+        expect(core, contains('es-MX'), reason: zipFile.path);
+        expect(core.contains('es-ES'), isFalse, reason: zipFile.path);
+
+        for (final entry in byName.entries) {
+          if (!entry.key.endsWith('.html') && !entry.key.endsWith('.js')) {
+            continue;
+          }
+          final text = utf8.decode(entry.value.content as List<int>);
+          if (entry.key.endsWith('.html')) {
+            expect(text.contains('http://'), isFalse,
+                reason: '${zipFile.path}::${entry.key}');
+            expect(text.contains('https://'), isFalse,
+                reason: '${zipFile.path}::${entry.key}');
+            expect(text.contains('meta http-equiv="refresh"'), isFalse,
+                reason: '${zipFile.path}::${entry.key}');
+            expect(text.contains('window.open'), isFalse,
+                reason: '${zipFile.path}::${entry.key}');
+            expect(text.contains('location.href'), isFalse,
+                reason: '${zipFile.path}::${entry.key}');
+          }
+          final spainMatch = spainOnly.firstMatch(text);
+          expect(
+            spainMatch,
+            isNull,
+            reason:
+                'Spain-only Spanish "${spainMatch?.group(0)}" in ${zipFile.path}::${entry.key}',
+          );
+          for (final ch in simplifiedOnlyChars) {
+            expect(
+              text.contains(ch),
+              isFalse,
+              reason:
+                  'Simplified char "$ch" found in ${zipFile.path}::${entry.key}',
+            );
+          }
+        }
+      }
     });
 
     test('iOS Xcode project registers PrivacyInfo.xcprivacy and WebView/Server enforce offline containment', () {

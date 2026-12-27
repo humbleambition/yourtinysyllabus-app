@@ -90,7 +90,7 @@ class WebViewCardPool {
             return NavigationDecision.prevent;
           },
           onPageFinished: (_) {
-            unawaited(_injectInteractionHook(controller));
+            unawaited(_injectInteractionHook(controller, slot));
           },
         ),
       )
@@ -110,20 +110,42 @@ class WebViewCardPool {
     return slot;
   }
 
-  Future<void> _injectInteractionHook(WebViewController controller) async {
-    const hookJs = '''
+  Future<void> _injectInteractionHook(
+    WebViewController controller,
+    _PooledSlot slot,
+  ) async {
+    final isCurrent = slot.boundPageIndex == _activeIndex;
+    final hookJs = '''
       (function() {
-        if (window.__ytsInteractionHooked) return;
-        window.__ytsInteractionHooked = true;
-        var lastSent = 0;
-        window.addEventListener('pointerdown', function() {
-          var now = Date.now();
-          if (now - lastSent < 750) return;
-          lastSent = now;
-          if (window.YtsBridge && window.YtsBridge.postMessage) {
-            window.YtsBridge.postMessage('{"type":"interaction"}');
-          }
-        }, { passive: true, capture: true });
+        if (!window.__ytsInteractionHooked) {
+          window.__ytsInteractionHooked = true;
+          var lastSent = 0;
+          window.addEventListener('pointerdown', function() {
+            var now = Date.now();
+            if (now - lastSent < 750) return;
+            lastSent = now;
+            if (window.YtsBridge && window.YtsBridge.postMessage) {
+              window.YtsBridge.postMessage('{"type":"interaction"}');
+            }
+          }, { passive: true, capture: true });
+        }
+        if (window.YTS && typeof window.YTS.showReplay === 'function' && !window.__ytsReplayHooked) {
+          window.__ytsReplayHooked = true;
+          var origShowReplay = window.YTS.showReplay;
+          window.YTS.showReplay = function(on, o) {
+            var res = origShowReplay.apply(this, arguments);
+            if (on === true && window.YtsBridge && window.YtsBridge.postMessage) {
+              var cid = (typeof window.YTS.cardId === 'function' && window.YTS.cardId()) || '';
+              window.YtsBridge.postMessage(JSON.stringify({ type: 'complete', cardId: cid }));
+            }
+            return res;
+          };
+        }
+        if (${isCurrent ? 'false' : 'true'}) {
+          var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+          window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
+          if (window.ytsOnInactive) { window.ytsOnInactive(); }
+        }
       })();
     ''';
     try {
@@ -171,8 +193,20 @@ class WebViewCardPool {
     for (final slot in _slots) {
       final isCurrent = slot.boundPageIndex == activeIndex;
       final js = isCurrent
-          ? 'if (window.ytsOnActive) { window.ytsOnActive(); }'
-          : 'if (window.ytsOnInactive) { window.ytsOnInactive(); }';
+          ? '''
+            (function() {
+              if (window.ytsOnActive) { window.ytsOnActive(); }
+              var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+              window.postMessage({ __ytsCmd: true, cmd: 'play' }, origin);
+            })();
+          '''
+          : '''
+            (function() {
+              if (window.ytsOnInactive) { window.ytsOnInactive(); }
+              var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+              window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
+            })();
+          ''';
       try {
         await slot.controller.runJavaScript(js);
       } catch (_) {
@@ -231,6 +265,8 @@ class WebViewCardPool {
       (function() {
         window.dispatchEvent(new CustomEvent('yts:pause'));
         if (window.ytsOnInactive) { window.ytsOnInactive(); }
+        var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+        window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
         document.querySelectorAll('audio, video').forEach(function(m) {
           try { m.pause(); } catch (_) {}
         });

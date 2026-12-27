@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -12,11 +15,21 @@ class LocalCardServer {
   LocalCardServer({
     AssetBundle? assetBundle,
     Map<String, Directory>? localBuckets,
+    this.maxCachedBundledCards = 4,
   })  : _assetBundle = assetBundle ?? rootBundle,
         _localBuckets = Map<String, Directory>.from(localBuckets ?? const {});
 
   final AssetBundle _assetBundle;
   final Map<String, Directory> _localBuckets;
+  final int maxCachedBundledCards;
+
+  static final RegExp _safeCardId = RegExp(r'^[A-Za-z0-9_-]+$');
+  static const String _bundledManifestKey = 'assets/sample_cards/manifest.json';
+
+  Future<({Map<String, String> approved, Set<String> rejected})>?
+      _bundledZipIndexFuture;
+  final LinkedHashMap<String, Map<String, Uint8List>> _bundledZipCache =
+      LinkedHashMap();
 
   HttpServer? _server;
 
@@ -104,6 +117,176 @@ class LocalCardServer {
     return ext == '.html' || ext == '.htm';
   }
 
+  Future<({Map<String, String> approved, Set<String> rejected})>
+      _loadBundledZipIndex() {
+    return _bundledZipIndexFuture ??= () async {
+      final approved = <String, String>{};
+      final rejected = <String>{};
+      try {
+        final raw = await _assetBundle.loadString(_bundledManifestKey);
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) {
+          return (approved: approved, rejected: rejected);
+        }
+        final cards = decoded['cards'];
+        if (cards is! List) {
+          return (approved: approved, rejected: rejected);
+        }
+        for (final entry in cards) {
+          if (entry is! Map) continue;
+          final id = entry['id']?.toString().trim() ?? '';
+          if (id.isEmpty || !_safeCardId.hasMatch(id)) continue;
+          final state = entry['state']?.toString().trim();
+          final bundlePath = entry['bundle_path']?.toString().trim() ?? '';
+          if (state != 'library' || !_isSafeRelativeAssetPath(bundlePath)) {
+            rejected.add(id);
+            continue;
+          }
+          approved[id] = 'assets/sample_cards/$bundlePath';
+        }
+      } catch (_) {
+        // Custom test AssetBundles without a bundled manifest fall back to
+        // direct asset loading.
+      }
+      return (approved: approved, rejected: rejected);
+    }();
+  }
+
+  static bool _isSafeRelativeAssetPath(String rawPath) {
+    if (rawPath.isEmpty ||
+        rawPath.startsWith('/') ||
+        rawPath.contains('\\') ||
+        rawPath.contains('..')) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<({bool handled, Uint8List? bytes})> _tryLoadBundledZipEntry(
+    String cardFolder,
+    String entryPath,
+  ) async {
+    final index = await _loadBundledZipIndex();
+    if (index.rejected.contains(cardFolder)) {
+      return (handled: true, bytes: null);
+    }
+    final zipAssetKey = index.approved[cardFolder];
+    if (zipAssetKey == null) {
+      return (handled: false, bytes: null);
+    }
+
+    final normalizedEntry = entryPath.startsWith('./')
+        ? entryPath.substring(2)
+        : entryPath;
+    if (!_isSafeRelativeAssetPath(normalizedEntry)) {
+      return (handled: true, bytes: null);
+    }
+
+    final cached = _bundledZipCache.remove(cardFolder);
+    if (cached != null) {
+      if (maxCachedBundledCards > 0) {
+        _bundledZipCache[cardFolder] = cached;
+      }
+      return (handled: true, bytes: cached[normalizedEntry]);
+    }
+
+    try {
+      final data = await _assetBundle.load(zipAssetKey);
+      final zipBytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final archive = ZipDecoder().decodeBytes(zipBytes);
+      final entries = <String, Uint8List>{};
+
+      for (final file in archive) {
+        if (!file.isFile) continue;
+        var name = file.name.replaceAll('\\', '/');
+        while (name.startsWith('./')) {
+          name = name.substring(2);
+        }
+        if (!_isSafeRelativeAssetPath(name)) {
+          return (handled: true, bytes: null);
+        }
+        final normalized = p.posix.normalize(name);
+        if (!_isSafeRelativeAssetPath(normalized)) {
+          return (handled: true, bytes: null);
+        }
+        entries[normalized] = file.content;
+      }
+
+      if (!entries.containsKey('index.html') ||
+          !entries.containsKey('manifest.json')) {
+        return (handled: true, bytes: null);
+      }
+
+      final manifestDecoded = jsonDecode(utf8.decode(entries['manifest.json']!));
+      if (manifestDecoded is! Map || manifestDecoded['state'] != 'library') {
+        return (handled: true, bytes: null);
+      }
+
+      if (maxCachedBundledCards > 0) {
+        while (_bundledZipCache.length >= maxCachedBundledCards) {
+          _bundledZipCache.remove(_bundledZipCache.keys.first);
+        }
+        _bundledZipCache[cardFolder] = entries;
+      }
+      return (handled: true, bytes: entries[normalizedEntry]);
+    } catch (_) {
+      return (handled: true, bytes: null);
+    }
+  }
+
+  Future<void> _sendBytes(
+    HttpRequest request,
+    Uint8List bytes,
+    String filePath,
+  ) async {
+    final res = request.response;
+    final totalLength = bytes.length;
+    res.headers.contentType = _contentTypeForPath(filePath);
+    if (_isHtmlPath(filePath)) {
+      res.headers.set('Content-Security-Policy', _cardCspPolicy);
+    }
+    res.headers.set('Accept-Ranges', 'bytes');
+
+    final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+    if (rangeHeader != null &&
+        rangeHeader.startsWith('bytes=') &&
+        totalLength > 0) {
+      final spec =
+          rangeHeader.substring('bytes='.length).split(',').first.trim();
+      final parts = spec.split('-');
+      final start = int.tryParse(parts[0]) ?? 0;
+      final parsedEnd = parts.length > 1 && parts[1].isNotEmpty
+          ? int.tryParse(parts[1])
+          : null;
+      final end = (parsedEnd ?? (totalLength - 1)).clamp(0, totalLength - 1);
+
+      if (start < 0 || start >= totalLength || start > end) {
+        res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        res.headers.set('Content-Range', 'bytes */$totalLength');
+        await res.close();
+        return;
+      }
+
+      final slice = bytes.sublist(start, end + 1);
+      res.statusCode = HttpStatus.partialContent;
+      res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
+      res.headers.contentLength = slice.length;
+      if (request.method == 'GET') {
+        res.add(slice);
+      }
+      await res.close();
+      return;
+    }
+
+    res.statusCode = HttpStatus.ok;
+    res.headers.contentLength = totalLength;
+    if (request.method == 'GET') {
+      res.add(bytes);
+    }
+    await res.close();
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     final res = request.response;
     res.headers.set('Access-Control-Allow-Origin', '*');
@@ -126,19 +309,31 @@ class LocalCardServer {
 
     if (normalized.startsWith('/assets/')) {
       final assetKey = normalized.substring(1); // strip leading '/'
+      const samplePrefix = 'assets/sample_cards/';
+      if (assetKey.startsWith(samplePrefix)) {
+        final relative = assetKey.substring(samplePrefix.length);
+        final slash = relative.indexOf('/');
+        if (slash > 0 && slash < relative.length - 1) {
+          final cardFolder = relative.substring(0, slash);
+          final entryPath = relative.substring(slash + 1);
+          final zipResult = await _tryLoadBundledZipEntry(cardFolder, entryPath);
+          if (zipResult.handled) {
+            if (zipResult.bytes == null) {
+              res.statusCode = HttpStatus.notFound;
+              await res.close();
+              return;
+            }
+            await _sendBytes(request, zipResult.bytes!, entryPath);
+            return;
+          }
+        }
+      }
+
       try {
         final data = await _assetBundle.load(assetKey);
-        final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-        res.statusCode = HttpStatus.ok;
-        res.headers.contentType = _contentTypeForPath(assetKey);
-        if (_isHtmlPath(assetKey)) {
-          res.headers.set('Content-Security-Policy', _cardCspPolicy);
-        }
-        res.headers.contentLength = bytes.length;
-        if (request.method == 'GET') {
-          res.add(bytes);
-        }
-        await res.close();
+        final bytes =
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+        await _sendBytes(request, bytes, assetKey);
         return;
       } catch (_) {
         res.statusCode = HttpStatus.notFound;
@@ -178,46 +373,7 @@ class LocalCardServer {
       }
 
       final bytes = await file.readAsBytes();
-      final totalLength = bytes.length;
-      res.headers.contentType = _contentTypeForPath(targetPath);
-      if (_isHtmlPath(targetPath)) {
-        res.headers.set('Content-Security-Policy', _cardCspPolicy);
-      }
-      res.headers.set('Accept-Ranges', 'bytes');
-
-      final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
-      if (rangeHeader != null && rangeHeader.startsWith('bytes=') && totalLength > 0) {
-        final spec = rangeHeader.substring('bytes='.length).split(',').first.trim();
-        final parts = spec.split('-');
-        final start = int.tryParse(parts[0]) ?? 0;
-        final parsedEnd =
-            parts.length > 1 && parts[1].isNotEmpty ? int.tryParse(parts[1]) : null;
-        final end = (parsedEnd ?? (totalLength - 1)).clamp(0, totalLength - 1);
-
-        if (start < 0 || start >= totalLength || start > end) {
-          res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-          res.headers.set('Content-Range', 'bytes */$totalLength');
-          await res.close();
-          return;
-        }
-
-        final slice = bytes.sublist(start, end + 1);
-        res.statusCode = HttpStatus.partialContent;
-        res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
-        res.headers.contentLength = slice.length;
-        if (request.method == 'GET') {
-          res.add(slice);
-        }
-        await res.close();
-        return;
-      }
-
-      res.statusCode = HttpStatus.ok;
-      res.headers.contentLength = totalLength;
-      if (request.method == 'GET') {
-        res.add(bytes);
-      }
-      await res.close();
+      await _sendBytes(request, bytes, targetPath);
       return;
     }
 
@@ -246,6 +402,16 @@ class LocalCardServer {
         return ContentType('image', 'jpeg');
       case '.webp':
         return ContentType('image', 'webp');
+      case '.gif':
+        return ContentType('image', 'gif');
+      case '.woff':
+        return ContentType('font', 'woff');
+      case '.woff2':
+        return ContentType('font', 'woff2');
+      case '.ttf':
+        return ContentType('font', 'ttf');
+      case '.otf':
+        return ContentType('font', 'otf');
       case '.mp3':
         return ContentType('audio', 'mpeg');
       case '.m4a':
