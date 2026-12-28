@@ -12,7 +12,7 @@ import 'family_cloud_provider.dart';
 /// Works identically on iOS and Android against Nextcloud, pCloud, Synology,
 /// OwnCloud, or any standard WebDAV-compatible cloud folder using plain HTTPS
 /// `PROPFIND`, `GET`, `PUT`, and `DELETE` — with zero third-party OAuth SDKs.
-class WebDavFamilyCloudProvider implements FamilyCloudProvider {
+class WebDavFamilyCloudProvider implements TransitionTimerCloudProvider {
   WebDavFamilyCloudProvider({
     required this.config,
     http.Client? client,
@@ -206,6 +206,47 @@ class WebDavFamilyCloudProvider implements FamilyCloudProvider {
       }
     } catch (_) {}
     return const [];
+  }
+
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    final uri = _fileUri(RemoteTransitionTimerPayload.fileName);
+    final response = await _client
+        .put(
+          uri,
+          headers: _authHeaders(
+            extra: {'Content-Type': 'application/json; charset=utf-8'},
+          ),
+          body: jsonEncode(payload.toJson()),
+        )
+        .timeout(timeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpExceptionWithStatus(
+        response.statusCode,
+        'WebDAV timer state PUT failed (${response.statusCode})',
+      );
+    }
+  }
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    final uri = _fileUri(RemoteTransitionTimerPayload.fileName);
+    final response =
+        await _client.get(uri, headers: _authHeaders()).timeout(timeout);
+    if (response.statusCode == 404) return null;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpExceptionWithStatus(
+        response.statusCode,
+        'WebDAV timer state GET failed (${response.statusCode})',
+      );
+    }
+    try {
+      return RemoteTransitionTimerPayload.tryFromJson(
+        jsonDecode(response.body),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   void dispose() {

@@ -13,6 +13,7 @@ class AppStateStore {
   AppStateStore({Directory? directory}) : _overrideDir = directory;
 
   final Directory? _overrideDir;
+  Future<void> _writeChain = Future<void>.value();
 
   Future<File> _settingsFile() async {
     final dir = _overrideDir ?? await getApplicationDocumentsDirectory();
@@ -37,17 +38,20 @@ class AppStateStore {
     return const AppSettings();
   }
 
-  Future<void> save(AppSettings settings) async {
-    final file = await _settingsFile();
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(settings.toJson()),
-      flush: true,
-    );
-    if (await file.exists()) {
-      await file.delete();
-    }
-    await tmp.rename(file.path);
+  Future<void> save(AppSettings settings) {
+    final payload =
+        const JsonEncoder.withIndent('  ').convert(settings.toJson());
+    final op = _writeChain.then((_) async {
+      final file = await _settingsFile();
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(payload, flush: true);
+      if (await file.exists()) {
+        await file.delete();
+      }
+      await tmp.rename(file.path);
+    });
+    _writeChain = op.catchError((_) {});
+    return op;
   }
 
   String exportBackupJson(AppSettings settings) {

@@ -756,6 +756,8 @@ void main() {
           ),
         ),
       );
+      await tester.tap(find.text('Studio'));
+      await tester.pump();
       final export = find.byTooltip('Export .ytscard');
       await _settle(tester, () => export.evaluate().isNotEmpty);
       await tester.ensureVisible(export);

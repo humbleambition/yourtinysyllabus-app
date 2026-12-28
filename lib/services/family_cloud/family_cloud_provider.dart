@@ -45,6 +45,13 @@ abstract class FamilyCloudProvider {
   }
 }
 
+/// Extended capability for Family Cloud providers that support syncing the
+/// lightweight `transition_timer_state.json` remote timer payload.
+abstract class TransitionTimerCloudProvider implements FamilyCloudProvider {
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload);
+  Future<RemoteTransitionTimerPayload?> downloadTimerState();
+}
+
 /// Abstraction for checking whether the device is currently on Wi-Fi before
 /// running automatic background Family Cloud syncs.
 abstract class NetworkConnectivityChecker {

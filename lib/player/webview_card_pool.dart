@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../models/transition_timer_models.dart';
 import 'card_bridge.dart';
 import 'karaoke_highlighter.dart';
 
@@ -18,6 +19,12 @@ class FeedCardItem {
     required this.languageCode,
     required this.url,
     this.topic = 'general',
+    this.estimatedDurationSec = 60,
+    this.transitionRole,
+    this.transitionCategory,
+    this.transitionStepIndex = 1,
+    this.isBuiltInTransitionFallback = false,
+    this.isTransitionEndSentinel = false,
   });
 
   final String cardId;
@@ -25,8 +32,21 @@ class FeedCardItem {
   final String languageCode;
   final Uri url;
   final String topic;
+  final int estimatedDurationSec;
+  final TransitionCardRole? transitionRole;
+  final TransitionCategory? transitionCategory;
+  final int transitionStepIndex;
+  final bool isBuiltInTransitionFallback;
+  final bool isTransitionEndSentinel;
 
-  String get cacheKey => '${url.toString()}::$cardId::$languageCode';
+  bool get isTransitionCard =>
+      transitionRole != null || isBuiltInTransitionFallback;
+
+  String get cacheKey => isBuiltInTransitionFallback
+      ? 'builtin::${transitionCategory?.wireName}::${transitionRole?.wireName}::$transitionStepIndex::$languageCode'
+      : isTransitionEndSentinel
+          ? 'sentinel::${transitionCategory?.wireName}::$languageCode'
+          : '${url.toString()}::$cardId::$languageCode';
 }
 
 typedef CardBridgeCallback = void Function(int pageIndex, CardBridgeMessage message);
@@ -170,6 +190,9 @@ class WebViewCardPool {
 
     for (final pageIndex in indicesToWarm) {
       final item = items[pageIndex];
+      if (item.isBuiltInTransitionFallback || item.isTransitionEndSentinel) {
+        continue;
+      }
       final slot = _slots[pageIndex % slotCount];
       if (slot.loadedCacheKey != item.cacheKey || slot.boundPageIndex != pageIndex) {
         slot.boundPageIndex = pageIndex;

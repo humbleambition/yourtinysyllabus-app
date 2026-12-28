@@ -20,9 +20,10 @@ class _StoredRemoteBlob {
 ///
 /// Supports simulating offline/flaky network conditions and counting remote
 /// downloads so incremental ETag sync can be verified cleanly.
-class InMemoryFamilyCloudProvider implements FamilyCloudProvider {
+class InMemoryFamilyCloudProvider implements TransitionTimerCloudProvider {
   final Map<String, _StoredRemoteBlob> _cards = {};
   List<FamilyKidRosterEntry> _roster = const [];
+  RemoteTransitionTimerPayload? _timerState;
 
   bool simulateOffline = false;
   final Set<String> failDownloadCardIds = {};
@@ -114,6 +115,18 @@ class InMemoryFamilyCloudProvider implements FamilyCloudProvider {
   Future<List<FamilyKidRosterEntry>> downloadRoster() async {
     _checkOnline();
     return List<FamilyKidRosterEntry>.from(_roster);
+  }
+
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    _checkOnline();
+    _timerState = RemoteTransitionTimerPayload.tryFromJson(payload.toJson());
+  }
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    _checkOnline();
+    return _timerState;
   }
 
   /// Test helper: directly seeds a raw `.ytscard` blob (including malformed

@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import '../../models/transition_timer_models.dart';
 import 'card_recalls.dart';
 import 'pack_checks.dart';
 
@@ -231,6 +232,8 @@ class PackCardDescriptor {
     this.family,
     this.graduationKey,
     this.formatVersion,
+    this.transitionCategory,
+    this.transitionRole,
   });
 
   final String id;
@@ -263,6 +266,8 @@ class PackCardDescriptor {
   final String? family;
   final String? graduationKey;
   final int? formatVersion;
+  final TransitionCategory? transitionCategory;
+  final TransitionCardRole? transitionRole;
 
   bool get isApprovedLibraryCard => state == 'library';
 
@@ -295,6 +300,8 @@ class PackCardDescriptor {
         family: family,
         graduationKey: graduationKey,
         formatVersion: formatVersion,
+        transitionCategory: transitionCategory,
+        transitionRole: transitionRole,
       );
 
   static String validateSafeCardId(String id) {
@@ -335,6 +342,8 @@ class PackCardDescriptor {
       family: family,
       graduationKey: graduationKey,
       formatVersion: formatVersion,
+      transitionCategory: transitionCategory,
+      transitionRole: transitionRole,
     );
   }
 
@@ -365,6 +374,7 @@ class PackCardDescriptor {
 
     final ladder = LearningCard.parseLadder(json['ladder']);
     final ages = LearningCard.parseAges(json);
+    final transitionMeta = TransitionCardMetadata.parseFromJson(json);
     String? clean(Object? raw) {
       final text = raw?.toString().trim();
       return (text == null || text.isEmpty) ? null : text;
@@ -387,7 +397,10 @@ class PackCardDescriptor {
       family: clean(json['family']),
       graduationKey: clean(json['graduation_key'] ?? json['format']),
       formatVersion: (json['format_version'] as num?)?.toInt(),
-      estimatedSeconds: (json['estimated_seconds'] as num?)?.toInt() ?? 60,
+      estimatedSeconds: transitionMeta.estimatedDurationSec ??
+          LearningCard.defaultEstimatedDurationSec,
+      transitionCategory: transitionMeta.transition,
+      transitionRole: transitionMeta.role,
       minAppVersion: (json['min_app_version'] ?? '1.0.0').toString(),
       seriesId: (seriesId != null && seriesId.trim().isNotEmpty)
           ? seriesId.trim()

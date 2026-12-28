@@ -30,6 +30,7 @@ class ContentControlsTab extends StatefulWidget {
     this.studioRepository,
     this.availableTopics = const <String>{},
     this.onDeviceStartZoneChanged,
+    this.onOpenTransitionTimer,
     this.recalledCardCount = 0,
     this.onOpenRecalledCards,
     this.onOpenFamilyCloud,
@@ -51,6 +52,7 @@ class ContentControlsTab extends StatefulWidget {
   /// Asked to change where this device opens. Only the Parent Zone hands in a
   /// handler; without one the choice cannot be changed.
   final void Function(DeviceStartZone zone)? onDeviceStartZoneChanged;
+  final VoidCallback? onOpenTransitionTimer;
 
   /// Recalled cards that were on this device (A-RECALL-1).
   final int recalledCardCount;
@@ -391,11 +393,18 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
   }
 
   Widget _buildFeedAndGoodnightSection() {
+    final timerConfig = widget.settings.transitionTimerConfig;
+    final activeSummary = timerConfig.oneOffTimer?.active == true
+        ? 'One-off hand-back timer active'
+        : timerConfig.recurringSchedules.any((s) => s.enabled)
+            ? '${timerConfig.recurringSchedules.where((s) => s.enabled).length} daily schedule(s) enabled'
+            : 'No active clock-time timer';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Feed & Goodnight Timer',
+          'Feed, Transition Timer & Parent Zone',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
@@ -427,29 +436,85 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                ListTile(
+                  key: const ValueKey('controls-transition-timer-tile'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.timer_rounded,
+                    color: Color(0xFF4F46E5),
+                  ),
+                  title: const Text(
+                    'Transition Timer',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '$activeSummary · Bedtime, Mealtime, Time to Go, Homework, Break',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: widget.onOpenTransitionTimer != null
+                      ? const Icon(Icons.chevron_right_rounded)
+                      : null,
+                  onTap: widget.onOpenTransitionTimer,
+                ),
+                const Divider(height: 20),
                 const Text(
-                  'Gentle "Goodnight" Session Timer',
+                  'Parent Zone Landing Page',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
+                  key: const ValueKey('parent-landing-page-selector'),
                   spacing: 8,
                   runSpacing: 8,
-                  children: GoodnightTimerMode.values.map((mode) {
-                    final label = switch (mode) {
-                      GoodnightTimerMode.off => 'Off',
-                      GoodnightTimerMode.minutes15 => '15 min',
-                      GoodnightTimerMode.minutes30 => '30 min',
-                      GoodnightTimerMode.cards10 => '10 cards',
-                    };
+                  children: ParentZoneLandingPage.values.map((page) {
                     return ChoiceChip(
-                      label: Text(label),
-                      selected: widget.settings.goodnightTimerMode == mode,
+                      key: ValueKey('landing-opt-${page.name}'),
+                      label: Text(page.label),
+                      selected: widget.settings.parentZoneLandingPage == page,
                       onSelected: (_) => widget.onSettingsChanged(
-                        widget.settings.copyWith(goodnightTimerMode: mode),
+                        widget.settings.copyWith(parentZoneLandingPage: page),
                       ),
                     );
                   }).toList(),
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const ValueKey('landing-reset-default-btn'),
+                    onPressed: () => widget.onSettingsChanged(
+                      widget.settings.copyWith(
+                        parentZoneLandingPage:
+                            ParentZoneLandingPage.transitionTimer,
+                        lastVisitedParentTab: 'timer',
+                      ),
+                    ),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: const Text('Reset to Default'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Parent Zone Layout Density',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<ParentZoneLayoutDensity>(
+                  key: const ValueKey('parent-layout-density-selector'),
+                  segments: const [
+                    ButtonSegment(
+                      value: ParentZoneLayoutDensity.standard,
+                      label: Text('Standard'),
+                    ),
+                    ButtonSegment(
+                      value: ParentZoneLayoutDensity.compact,
+                      label: Text('Compact'),
+                    ),
+                  ],
+                  selected: {widget.settings.parentZoneLayoutDensity},
+                  onSelectionChanged: (s) => widget.onSettingsChanged(
+                    widget.settings.copyWith(parentZoneLayoutDensity: s.first),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 const Text(

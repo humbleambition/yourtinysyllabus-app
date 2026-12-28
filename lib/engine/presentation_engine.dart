@@ -84,6 +84,7 @@ class PresentationEngine {
     FamilyPlaybackSettings familyPlaybackSettings =
         const FamilyPlaybackSettings(),
     Set<String> pendingLadderRungs = const <String>{},
+    bool includeTransitionCards = false,
   }) {
     final referenceNow = now ?? DateTime.now();
     final childAge = profile.ageInYears(referenceNow);
@@ -113,6 +114,7 @@ class PresentationEngine {
 
     for (final card in dedupedById.values) {
       if (!card.isEligibleForFeed) continue;
+      if (!includeTransitionCards && card.isTransitionCard) continue;
       if (card.source == CardSourceBucket.parentStudio) {
         if (!card.isVisibleToProfile(profile.id)) continue;
         if (familyPlaybackSettings.deliveryTiming ==

@@ -66,6 +66,31 @@ class FamilyCloudSyncService {
   Future<bool> canUseNetwork({bool forceCellular = false}) async =>
       !wifiOnly || forceCellular || await connectivityChecker.isOnWifi();
 
+  /// Uploads a lightweight remote Transition Timer payload when network rules
+  /// (A-CLOUD-1) allow it. Returns false if deferred (off Wi-Fi) or if the
+  /// provider does not support timer state sync.
+  Future<bool> publishTimerState(
+    RemoteTransitionTimerPayload payload, {
+    bool forceCellular = false,
+  }) async {
+    if (!await canUseNetwork(forceCellular: forceCellular)) return false;
+    final p = provider;
+    if (p is! TransitionTimerCloudProvider) return false;
+    await p.uploadTimerState(payload);
+    return true;
+  }
+
+  /// Downloads the remote Transition Timer payload when network rules
+  /// (A-CLOUD-1) allow it. Returns null when off Wi-Fi or none exists.
+  Future<RemoteTransitionTimerPayload?> fetchTimerState({
+    bool forceCellular = false,
+  }) async {
+    if (!await canUseNetwork(forceCellular: forceCellular)) return null;
+    final p = provider;
+    if (p is! TransitionTimerCloudProvider) return null;
+    return p.downloadTimerState();
+  }
+
   Future<void> _requireNetwork() async {
     if (!await canUseNetwork()) throw const WifiRequiredException();
   }

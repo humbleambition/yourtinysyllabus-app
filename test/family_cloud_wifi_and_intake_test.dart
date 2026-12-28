@@ -25,6 +25,7 @@ import 'package:your_tiny_syllabus/studio/ytscard_bundler.dart';
 import 'package:your_tiny_syllabus/ui/parent/content_controls_tab.dart';
 import 'package:your_tiny_syllabus/ui/parent/family_cloud_screen.dart';
 import 'package:your_tiny_syllabus/ui/parent/parent_zone_screen.dart';
+import 'package:your_tiny_syllabus/ui/parent/transition_timer_tab.dart';
 import 'package:your_tiny_syllabus/ui/studio/contributor_studio_screen.dart';
 import 'package:your_tiny_syllabus/ui/studio/join_contributor_screen.dart';
 import 'package:your_tiny_syllabus/ui/studio/parent_studio_tab.dart';
@@ -324,7 +325,7 @@ void main() {
             phone: phone,
             parentDevice: true,
             perChildFolder: perChild);
-        expect(find.byType(ParentStudioTab), findsOneWidget);
+        expect(find.byType(TransitionTimerTab), findsOneWidget);
 
         final zone =
             tester.widget<ParentZoneScreen>(find.byType(ParentZoneScreen));
