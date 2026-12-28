@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../models/transition_timer_models.dart';
+
 /// Lightweight child descriptor shared inside a Family Invite or `family_roster.json`
 /// so remote family contributors can pick recipient checkboxes without any server
 /// or user account. Contains only display nickname, avatar emoji, and local profile ID.
@@ -939,4 +941,46 @@ class FamilySyncResult {
   final DateTime syncedAt;
 
   bool get hasErrors => failedIds.isNotEmpty;
+}
+
+/// Lightweight timer-state payload synced in the child's Family Cloud folder
+/// (`transition_timer_state.json`) so a grown-up on another phone can trigger
+/// recurring schedules or one-off hand-back timers remotely.
+class RemoteTransitionTimerPayload {
+  const RemoteTransitionTimerPayload({
+    this.schemaVersion = 1,
+    required this.updatedAt,
+    this.profileId,
+    required this.timerConfig,
+  });
+
+  static const String fileName = 'transition_timer_state.json';
+
+  final int schemaVersion;
+  final DateTime updatedAt;
+  final String? profileId;
+  final TransitionTimerConfig timerConfig;
+
+  Map<String, dynamic> toJson() => {
+        'schemaVersion': schemaVersion,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        if (profileId != null && profileId!.isNotEmpty) 'profileId': profileId,
+        'timerConfig': timerConfig.toJson(),
+      };
+
+  static RemoteTransitionTimerPayload? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final updatedAt = DateTime.tryParse((raw['updatedAt'] ?? '').toString());
+    if (updatedAt == null) return null;
+    final rawVersion = raw['schemaVersion'];
+    final version = rawVersion is num ? rawVersion.toInt() : 1;
+    final rawProfile = raw['profileId']?.toString().trim();
+    return RemoteTransitionTimerPayload(
+      schemaVersion: version,
+      updatedAt: updatedAt.toUtc(),
+      profileId:
+          (rawProfile == null || rawProfile.isEmpty) ? null : rawProfile,
+      timerConfig: TransitionTimerConfig.fromJson(raw['timerConfig']),
+    );
+  }
 }

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../models/transition_timer_models.dart';
+import '../ui/gate/goodnight_screen.dart';
 import 'card_bridge.dart';
 import 'karaoke_highlighter.dart';
 import 'voice_player.dart';
@@ -17,6 +19,7 @@ class CardFeedView extends StatefulWidget {
     required this.items,
     required this.voicePlayer,
     this.allowedServerPort,
+    this.childName = '',
     this.onCardViewed,
     this.onCardCompleted,
     this.onCardEvent,
@@ -28,6 +31,7 @@ class CardFeedView extends StatefulWidget {
   final List<FeedCardItem> items;
   final VoicePlayer voicePlayer;
   final int? allowedServerPort;
+  final String childName;
   final void Function(FeedCardItem item, int index)? onCardViewed;
   final void Function(FeedCardItem item)? onCardCompleted;
   final void Function(FeedCardItem item, CardBridgeMessage message)? onCardEvent;
@@ -239,6 +243,16 @@ class _CardFeedViewState extends State<CardFeedView> {
       onPageChanged: _onPageChanged,
       itemBuilder: (context, index) {
         final item = widget.items[index];
+        if (item.isBuiltInTransitionFallback) {
+          return BuiltInTransitionCard(
+            category:
+                item.transitionCategory ?? TransitionCategory.generalBreak,
+            role: item.transitionRole ?? TransitionCardRole.windDown,
+            stepIndex: item.transitionStepIndex,
+            languageCode: item.languageCode,
+            childName: widget.childName,
+          );
+        }
         final pool = _pool;
         if (pool == null) {
           // Headless test fallback when no WebView platform implementation is registered.

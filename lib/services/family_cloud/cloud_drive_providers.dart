@@ -48,7 +48,9 @@ abstract class FamilyDriveProvisioningAndSharingProvider
 /// Zero company servers, zero third-party OAuth tracking SDKs: communicates
 /// strictly between the family's device and `googleapis.com`.
 class GoogleDriveFamilyCloudProvider
-    implements FamilyDriveProvisioningAndSharingProvider {
+    implements
+        FamilyDriveProvisioningAndSharingProvider,
+        TransitionTimerCloudProvider {
   GoogleDriveFamilyCloudProvider({
     required this.bearerToken,
     this.folderId = '',
@@ -562,13 +564,39 @@ class GoogleDriveFamilyCloudProvider
     return const [];
   }
 
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    final bytes = utf8.encode(jsonEncode(payload.toJson()));
+    await _uploadMultipartFile(
+      fileName: RemoteTransitionTimerPayload.fileName,
+      mimeType: 'application/json',
+      bytes: bytes,
+    );
+  }
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    final fileId = await _findFileId(RemoteTransitionTimerPayload.fileName);
+    if (fileId == null) return null;
+    final res = await _client
+        .get(_apiBaseUri.resolve('files/$fileId?alt=media'), headers: _headers())
+        .timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) return null;
+    try {
+      return RemoteTransitionTimerPayload.tryFromJson(jsonDecode(res.body));
+    } catch (_) {
+      return null;
+    }
+  }
+
   void dispose() {
     if (_ownsClient) _client.close();
   }
 }
 
 /// Microsoft OneDrive Graph REST adapter using the user's own OneDrive token.
-class OneDriveFamilyCloudProvider implements ChildFolderCapableCloudProvider {
+class OneDriveFamilyCloudProvider
+    implements ChildFolderCapableCloudProvider, TransitionTimerCloudProvider {
   OneDriveFamilyCloudProvider({
     required this.bearerToken,
     this.folderId = '',
@@ -790,6 +818,45 @@ class OneDriveFamilyCloudProvider implements ChildFolderCapableCloudProvider {
     return const [];
   }
 
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    final res = await _client
+        .put(
+          _graphBaseUri.resolve(
+            'items/$folderId:/${RemoteTransitionTimerPayload.fileName}:/content',
+          ),
+          headers: _headers({'Content-Type': 'application/json; charset=utf-8'}),
+          body: jsonEncode(payload.toJson()),
+        )
+        .timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpExceptionWithStatus(
+        res.statusCode,
+        'OneDrive timer state upload failed (${res.statusCode})',
+      );
+    }
+  }
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    final res = await _client
+        .get(
+          _graphBaseUri.resolve(
+            'items/$folderId:/${RemoteTransitionTimerPayload.fileName}:/content',
+          ),
+          headers: _headers(),
+        )
+        .timeout(timeout);
+    if (res.statusCode == 404 || res.statusCode < 200 || res.statusCode >= 300) {
+      return null;
+    }
+    try {
+      return RemoteTransitionTimerPayload.tryFromJson(jsonDecode(res.body));
+    } catch (_) {
+      return null;
+    }
+  }
+
   void dispose() {
     if (_ownsClient) _client.close();
   }
@@ -799,7 +866,7 @@ class OneDriveFamilyCloudProvider implements ChildFolderCapableCloudProvider {
 /// Writes `.ytscard` bundles directly into the synced iCloud Drive folder with
 /// zero middleman servers.
 class ICloudDriveFamilyCloudProvider
-    implements ChildFolderCapableCloudProvider {
+    implements ChildFolderCapableCloudProvider, TransitionTimerCloudProvider {
   ICloudDriveFamilyCloudProvider({
     required this.rootDirectory,
     this.accountEmailHint = '',
@@ -929,6 +996,30 @@ class ICloudDriveFamilyCloudProvider
     } catch (_) {}
     return const [];
   }
+
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    await rootDirectory.create(recursive: true);
+    final file = File(
+      p.join(rootDirectory.path, RemoteTransitionTimerPayload.fileName),
+    );
+    await file.writeAsString(jsonEncode(payload.toJson()), flush: true);
+  }
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    final file = File(
+      p.join(rootDirectory.path, RemoteTransitionTimerPayload.fileName),
+    );
+    if (!await file.exists()) return null;
+    try {
+      return RemoteTransitionTimerPayload.tryFromJson(
+        jsonDecode(await file.readAsString()),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// Multi-folder in-memory cloud provider for deterministic tests covering
@@ -936,7 +1027,9 @@ class ICloudDriveFamilyCloudProvider
 /// email collaborator sharing, and shared-folder discovery across Google Drive,
 /// iCloud Drive, and OneDrive without any server middleman.
 class InMemoryMultiFolderCloudProvider
-    implements FamilyDriveProvisioningAndSharingProvider {
+    implements
+        FamilyDriveProvisioningAndSharingProvider,
+        TransitionTimerCloudProvider {
   InMemoryMultiFolderCloudProvider({
     this.providerType = FamilyCloudProviderType.googleDrive,
     String? activeFolderId,
@@ -1112,6 +1205,14 @@ class InMemoryMultiFolderCloudProvider
   @override
   Future<List<FamilyKidRosterEntry>> downloadRoster() =>
       folderStore(_activeFolderId).downloadRoster();
+
+  @override
+  Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) =>
+      folderStore(_activeFolderId).uploadTimerState(payload);
+
+  @override
+  Future<RemoteTransitionTimerPayload?> downloadTimerState() =>
+      folderStore(_activeFolderId).downloadTimerState();
 }
 
 /// Instantiates the matching [FamilyCloudProvider] from [FamilyCloudConfig]

@@ -10,6 +10,8 @@ import 'core/goodnight_timer.dart';
 import 'core/kid_idle_controller.dart';
 import 'core/orientation_manager.dart';
 import 'core/parent_gate_session.dart';
+import 'core/transition_timer_controller.dart';
+import 'core/transition_timer_engine.dart';
 import 'core/wake_lock_controller.dart';
 import 'engine/graduation_policy.dart';
 import 'engine/presentation_engine.dart';
@@ -18,6 +20,7 @@ import 'models/app_settings.dart';
 import 'models/kid_profile.dart';
 import 'models/learning_card.dart';
 import 'models/parent_studio_card.dart';
+import 'models/transition_timer_models.dart';
 import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
 import 'player/voice_player.dart';
@@ -66,6 +69,7 @@ class YourTinySyllabusApp extends StatefulWidget {
     this.libraryPackHttpClient,
     this.connectivityChecker,
     this.initialDeepLink,
+    this.clock,
   });
 
   final SmartWakeLockController? wakeLockController;
@@ -81,6 +85,7 @@ class YourTinySyllabusApp extends StatefulWidget {
   final LibraryPackHttpClient? libraryPackHttpClient;
   final NetworkConnectivityChecker? connectivityChecker;
   final String? initialDeepLink;
+  final DateTime Function()? clock;
 
   @override
   State<YourTinySyllabusApp> createState() => _YourTinySyllabusAppState();
@@ -104,6 +109,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   /// its key moment twice is counted once for the repeat cap.
   final Set<String> _completedSinceViewed = <String>{};
   late final GoodnightTimerController _goodnightTimer;
+  late final TransitionTimerController _transitionTimer;
+  TransitionTargetStatus _activeTransitionCutoff =
+      TransitionTargetStatus.inactive;
+  Timer? _remoteTimerPollTimer;
   late final KidIdleController _idleController;
   OfflineStorageManager? _storageManager;
   ParentStudioRepository? _studioRepository;
@@ -146,6 +155,282 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   Size? _lastAppliedOrientationSize;
   CardFeedController? _feedController;
 
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  void _applyTransitionCutoff(TransitionTargetStatus status) {
+    if (!mounted) return;
+    _idleController.pause();
+    unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
+    unawaited(_wakeLock.pause());
+    setState(() {
+      _activeTransitionCutoff = status;
+      _goodnightActive = true;
+      _idleState = KidIdleState.active;
+    });
+  }
+
+  void _syncRemoteTimerPoll() {
+    _remoteTimerPollTimer?.cancel();
+    _remoteTimerPollTimer = null;
+    if (!_settings.familyCloudConfig.isConfigured ||
+        _settings.contributorMode) {
+      return;
+    }
+    _remoteTimerPollTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) {
+        if (!mounted || !_ready) return;
+        unawaited(_pollRemoteTimerState());
+      },
+    );
+  }
+
+  Future<void> _pollRemoteTimerState() async {
+    final sync = _familySyncService;
+    if (sync == null) return;
+    if (!await sync.canUseNetwork()) return;
+    try {
+      final remote = await sync.fetchTimerState();
+      if (remote == null || !mounted) return;
+      final localUpdated = _settings.transitionTimerConfig.updatedAt;
+      if (localUpdated == null || remote.updatedAt.isAfter(localUpdated)) {
+        _updateSettings(
+          _settings.copyWith(transitionTimerConfig: remote.timerConfig),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<String?> _publishRemoteTimerState(
+    TransitionTimerConfig config,
+  ) async {
+    _rebuildFamilySyncService();
+    final sync = _familySyncService;
+    if (sync == null) {
+      return 'Family Cloud is not configured on this device.';
+    }
+    if (!await sync.canUseNetwork()) {
+      return 'Waiting for Wi-Fi. Connect to Wi-Fi (or allow mobile data in Family Cloud), or activate the timer directly on the child\'s phone.';
+    }
+    final payload = RemoteTransitionTimerPayload(
+      updatedAt: config.updatedAt ?? _now().toUtc(),
+      profileId: config.oneOffTimer?.profileId,
+      timerConfig: config,
+    );
+    final cfg = _settings.familyCloudConfig;
+    var sent = false;
+    if (!_settings.contributorMode && cfg.childFolders.isNotEmpty) {
+      for (final folder in cfg.childFolders.values) {
+        if (payload.profileId != null &&
+            payload.profileId!.isNotEmpty &&
+            payload.profileId != folder.profileId) {
+          continue;
+        }
+        final folderProvider = widget.familyCloudProviderFactory != null
+            ? widget.familyCloudProviderFactory!(
+                cfg.copyWith(endpointUrl: folder.folderShareUrl),
+              )
+            : FamilyCloudProviderFactory.create(cfg, childFolder: folder);
+        try {
+          if (folderProvider is TransitionTimerCloudProvider) {
+            await folderProvider.uploadTimerState(payload);
+            sent = true;
+          }
+        } finally {
+          _disposeProvider(folderProvider);
+        }
+      }
+    } else {
+      sent = await sync.publishTimerState(payload);
+    }
+    if (!sent) {
+      return 'This Family Cloud provider does not support remote timer triggers yet.';
+    }
+    return null;
+  }
+
+  String _primaryLanguageForProfile(KidProfile? profile) {
+    if (profile == null) return 'en';
+    String bestLang = 'en';
+    double bestWeight = -1;
+    for (final entry in profile.languageWeights.entries) {
+      if (entry.value > bestWeight) {
+        bestWeight = entry.value;
+        bestLang = entry.key;
+      }
+    }
+    return bestLang;
+  }
+
+  FeedCardItem _transitionFeedItemFromDecision(
+    TransitionSwipeDecision decision,
+    KidProfile profile,
+  ) {
+    final category = decision.category ?? TransitionCategory.generalBreak;
+    final role = decision.action == NextSwipeAction.goodbyeCard
+        ? TransitionCardRole.goodbye
+        : TransitionCardRole.windDown;
+    final lang = _primaryLanguageForProfile(profile);
+    final card = decision.card;
+    if (card != null) {
+      final queryParams = <String, String>{
+        'lang': lang,
+        if (lang == 'zh-TW') 'zhuyin': profile.showZhuyin ? '1' : '0',
+      };
+      final Uri url = switch (card.source) {
+        CardSourceBucket.parentStudio => _cardServer.urlForLocalCard(
+            'parent_studio',
+            card.id,
+            queryParams: queryParams,
+          ),
+        CardSourceBucket.library => _cardServer.urlForLocalCard(
+            'library_bank',
+            card.id,
+            queryParams: queryParams,
+          ),
+        CardSourceBucket.bundledSample => _cardServer.urlForBundledCard(
+            card.bundleFolder ?? card.id,
+            queryParams: queryParams,
+          ),
+      };
+      return FeedCardItem(
+        cardId: card.id,
+        title: card.titleForLanguage(lang),
+        languageCode: lang,
+        topic: card.topic,
+        url: url,
+        estimatedDurationSec: card.estimatedDurationSec,
+        transitionRole: role,
+        transitionCategory: category,
+        transitionStepIndex: decision.windDownStepIndex,
+      );
+    }
+    return FeedCardItem(
+      cardId: 'builtin_${category.wireName}_${role.wireName}_${decision.windDownStepIndex}',
+      title: role == TransitionCardRole.goodbye ? 'Goodbye' : 'Wind Down',
+      languageCode: lang,
+      topic: 'transition',
+      url: Uri.parse('about:blank'),
+      estimatedDurationSec: role == TransitionCardRole.goodbye ? 20 : 30,
+      transitionRole: role,
+      transitionCategory: category,
+      transitionStepIndex: decision.windDownStepIndex,
+      isBuiltInTransitionFallback: true,
+    );
+  }
+
+  FeedCardItem _endSentinelItem(
+    TransitionCategory category,
+    KidProfile profile,
+  ) {
+    return FeedCardItem(
+      cardId: 'transition_end_sentinel',
+      title: 'All Done',
+      languageCode: _primaryLanguageForProfile(profile),
+      topic: 'transition',
+      url: Uri.parse('about:blank'),
+      estimatedDurationSec: 0,
+      transitionCategory: category,
+      isTransitionEndSentinel: true,
+    );
+  }
+
+  void _refreshNextTransitionSlotAfter(int currentIndex) {
+    final profile = _settings.activeProfile;
+    if (profile == null || _goodnightActive) return;
+    final status = _transitionTimer.evaluate();
+    if (!status.isActive) return;
+    if (status.isCutoff) {
+      _applyTransitionCutoff(status);
+      return;
+    }
+
+    final remainingNormals = <LearningCard>[];
+    for (var i = currentIndex + 1; i < _feedItems.length; i++) {
+      final item = _feedItems[i];
+      if (item.isTransitionCard || item.isTransitionEndSentinel) continue;
+      final meta = _catalogById[item.cardId];
+      if (meta != null) remainingNormals.add(meta);
+    }
+
+    final decision = TransitionTimerEngine.decideNextOnSwipe(
+      status: status,
+      upcomingNormalCandidates: remainingNormals,
+      catalog: _catalogById.values.toList(),
+      windDownShownCount: _transitionTimer.windDownShownCount,
+      goodbyeShown: _transitionTimer.goodbyeShown,
+      usedTransitionCardIds: _transitionTimer.usedTransitionCardIds,
+      activeLanguages: profile.activeLanguages,
+    );
+
+    if (decision.action == NextSwipeAction.cutoffScreen) {
+      final cat = decision.category ??
+          status.category ??
+          TransitionCategory.generalBreak;
+      if (_transitionTimer.goodbyeShown ||
+          (status.remainingSec ?? 0) <= 0) {
+        final nextItems = List<FeedCardItem>.from(_feedItems);
+        if (currentIndex + 1 < nextItems.length) {
+          nextItems[currentIndex + 1] = _endSentinelItem(cat, profile);
+        } else {
+          nextItems.add(_endSentinelItem(cat, profile));
+        }
+        setState(() => _feedItems = nextItems);
+      }
+      return;
+    }
+
+    if (decision.action == NextSwipeAction.windDownCard ||
+        decision.action == NextSwipeAction.goodbyeCard) {
+      final transitionItem = _transitionFeedItemFromDecision(decision, profile);
+      final nextItems = List<FeedCardItem>.from(_feedItems);
+      final targetIdx = currentIndex + 1;
+      if (targetIdx < nextItems.length) {
+        if (nextItems[targetIdx].cacheKey == transitionItem.cacheKey) return;
+        nextItems[targetIdx] = transitionItem;
+      } else {
+        nextItems.add(transitionItem);
+      }
+      setState(() => _feedItems = nextItems);
+      return;
+    }
+
+    if (decision.action == NextSwipeAction.normalCard &&
+        status.phase == TransitionPhase.budgeting) {
+      final nextItems = <FeedCardItem>[
+        ..._feedItems.take(currentIndex + 1),
+      ];
+      var added = 0;
+      for (var i = currentIndex + 1; i < _feedItems.length; i++) {
+        final candidate = _feedItems[i];
+        if (!candidate.isTransitionCard &&
+            !candidate.isTransitionEndSentinel &&
+            candidate.estimatedDurationSec <= status.normalBudgetSec) {
+          nextItems.add(candidate);
+          added++;
+        }
+      }
+      if (added == 0) {
+        final fallbackDecision = TransitionTimerEngine.decideNextOnSwipe(
+          status: status,
+          upcomingNormalCandidates: const [],
+          catalog: _catalogById.values.toList(),
+          windDownShownCount: _transitionTimer.windDownShownCount,
+          goodbyeShown: _transitionTimer.goodbyeShown,
+          usedTransitionCardIds: _transitionTimer.usedTransitionCardIds,
+          activeLanguages: profile.activeLanguages,
+        );
+        if (fallbackDecision.action == NextSwipeAction.windDownCard ||
+            fallbackDecision.action == NextSwipeAction.goodbyeCard) {
+          nextItems.add(
+            _transitionFeedItemFromDecision(fallbackDecision, profile),
+          );
+        }
+      }
+      setState(() => _feedItems = nextItems);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -173,15 +458,18 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     });
     _goodnightTimer = GoodnightTimerController(
       onGoodnightTriggered: () {
-        if (!mounted) return;
-        _idleController.pause();
-        unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
-        unawaited(_wakeLock.pause());
-        setState(() {
-          _goodnightActive = true;
-          _idleState = KidIdleState.active;
-        });
+        _applyTransitionCutoff(
+          const TransitionTargetStatus(
+            phase: TransitionPhase.cutoff,
+            category: TransitionCategory.bedtime,
+            remainingSec: 0,
+          ),
+        );
       },
+    );
+    _transitionTimer = TransitionTimerController(
+      clock: widget.clock,
+      onCutoffReached: _applyTransitionCutoff,
     );
     _idleController = KidIdleController(
       sleepyAfter: const Duration(seconds: 20),
@@ -264,12 +552,22 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     _settings = loaded;
     _rebuildFamilySyncService();
     _goodnightTimer.configure(loaded.goodnightTimerMode);
+    _transitionTimer.configure(
+      loaded.transitionTimerConfig,
+      profileId: loaded.activeProfile?.id,
+    );
+    final initialStatus = _transitionTimer.evaluate();
+    if (initialStatus.isCutoff) {
+      _goodnightActive = true;
+      _activeTransitionCutoff = initialStatus;
+    }
     _rebuildFeedQueue();
 
     setState(() => _ready = true);
     // A device that opens in the Parent Zone starts there with no gate.
     _syncParentZoneClearance();
     _syncIdleMonitor();
+    _syncRemoteTimerPoll();
     if (widget.initialDeepLink != null &&
         widget.initialDeepLink!.trim().isNotEmpty &&
         !_handledInitialDeepLink) {
@@ -537,6 +835,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }
 
     await _reloadStudioCards();
+    if (!_settings.contributorMode) {
+      unawaited(_pollRemoteTimerState());
+    }
     return result;
   }
 
@@ -860,6 +1161,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         languageCode: p.languageCode,
         topic: p.card.topic,
         url: url,
+        estimatedDurationSec: p.card.estimatedDurationSec,
+        transitionRole: p.card.transitionRole,
+        transitionCategory: p.card.transitionCategory,
       );
     }).toList();
   }
@@ -894,7 +1198,38 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           _libraryPackManager?.shippedLadderRungsFor(profile) ?? const {},
     );
 
-    _feedItems = _toFeedCardItems(presented, profile);
+    final normalItems = _toFeedCardItems(presented, profile);
+    final status = _transitionTimer.evaluate();
+    if (!status.isActive || status.isCutoff) {
+      _feedItems = normalItems;
+      return;
+    }
+
+    if (status.phase == TransitionPhase.budgeting) {
+      final filtered = normalItems
+          .where((i) => i.estimatedDurationSec <= status.normalBudgetSec)
+          .toList();
+      if (filtered.isNotEmpty) {
+        _feedItems = filtered;
+        return;
+      }
+    }
+
+    final decision = TransitionTimerEngine.decideNextOnSwipe(
+      status: status,
+      upcomingNormalCandidates: const [],
+      catalog: catalog,
+      windDownShownCount: _transitionTimer.windDownShownCount,
+      goodbyeShown: _transitionTimer.goodbyeShown,
+      usedTransitionCardIds: _transitionTimer.usedTransitionCardIds,
+      activeLanguages: profile.activeLanguages,
+    );
+    if (decision.action == NextSwipeAction.windDownCard ||
+        decision.action == NextSwipeAction.goodbyeCard) {
+      _feedItems = [_transitionFeedItemFromDecision(decision, profile)];
+    } else {
+      _feedItems = normalItems;
+    }
   }
 
   void _appendMoreFeedItems() {
@@ -944,6 +1279,20 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   void _updateSettings(AppSettings updated, {bool rebuildQueue = true}) {
     final timerChanged =
         updated.goodnightTimerMode != _settings.goodnightTimerMode;
+    final transitionConfigChanged =
+        updated.transitionTimerConfig != _settings.transitionTimerConfig ||
+            updated.activeProfileId != _settings.activeProfileId;
+    final onlyParentZonePrefChanged =
+        updated.parentZoneLandingPage != _settings.parentZoneLandingPage ||
+            updated.lastVisitedParentTab != _settings.lastVisitedParentTab ||
+            updated.parentZoneLayoutDensity !=
+                _settings.parentZoneLayoutDensity;
+    final effectiveRebuildQueue = rebuildQueue &&
+        !(onlyParentZonePrefChanged &&
+            updated.activeProfileId == _settings.activeProfileId &&
+            updated.startOnMode == _settings.startOnMode &&
+            updated.familyPlaybackSettings == _settings.familyPlaybackSettings &&
+            !transitionConfigChanged);
     final quotaChanged =
         updated.offlineBankDuration != _settings.offlineBankDuration ||
             updated.parentStudioCapMb != _settings.parentStudioCapMb;
@@ -980,19 +1329,34 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         // A fresh visit: the Topic Picker again, if that is the start screen.
         _selectedTopicFilter = null;
         _goodnightActive = false;
+        _activeTransitionCutoff = TransitionTargetStatus.inactive;
         _idleState = KidIdleState.active;
       }
       if (timerChanged) {
         _goodnightActive = false;
         _goodnightTimer.configure(updated.goodnightTimerMode);
       }
-      if (rebuildQueue) {
+      if (transitionConfigChanged) {
+        _transitionTimer.configure(
+          updated.transitionTimerConfig,
+          profileId: updated.activeProfile?.id,
+        );
+        final nextStatus = _transitionTimer.evaluate();
+        if (nextStatus.isCutoff) {
+          _goodnightActive = true;
+          _activeTransitionCutoff = nextStatus;
+        } else if (leavesParentHome || _activeTransitionCutoff.isActive) {
+          _goodnightActive = false;
+          _activeTransitionCutoff = TransitionTargetStatus.inactive;
+        }
+      }
+      if (effectiveRebuildQueue) {
         _rebuildFeedQueue();
       }
     });
     // The parent side opened or closed with this change: clearance follows.
     _syncParentZoneClearance();
-    if (rebuildQueue) {
+    if (effectiveRebuildQueue) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _feedController?.jumpToStart();
       });
@@ -1001,6 +1365,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       unawaited(_wakeLock.markCardActive());
     }
     _syncIdleMonitor();
+    _syncRemoteTimerPoll();
     _rebuildFamilySyncService();
     if (quotaChanged && _storageManager != null) {
       unawaited(
@@ -1068,6 +1433,28 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   void _handleCardViewed(FeedCardItem item, int index) {
     final profile = _settings.activeProfile;
     if (profile == null) return;
+    if (item.isTransitionEndSentinel) {
+      final status = _transitionTimer.evaluate();
+      _applyTransitionCutoff(
+        status.isActive
+            ? status
+            : TransitionTargetStatus(
+                phase: TransitionPhase.cutoff,
+                category:
+                    item.transitionCategory ?? TransitionCategory.generalBreak,
+                remainingSec: 0,
+              ),
+      );
+      return;
+    }
+    if (item.isTransitionCard) {
+      _transitionTimer.recordTransitionCardShown(
+        item.transitionRole ?? TransitionCardRole.windDown,
+        item.cardId,
+      );
+      _refreshNextTransitionSlotAfter(index);
+      return;
+    }
     var updatedProfile = profile.recordSeen(
       SeenCardRecord(
         cardId: item.cardId,
@@ -1116,6 +1503,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       );
     }
     _goodnightTimer.recordCardViewed();
+    _refreshNextTransitionSlotAfter(index);
   }
 
   void _handleCardCompleted(FeedCardItem item) {
@@ -1207,11 +1595,21 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       if (!passed || !mounted) return;
 
       if (resumeFromGoodnight) {
+        final unlockedConfig = TransitionTimerEngine.unlockViaParentGate(
+          _settings.transitionTimerConfig,
+          now: _now(),
+          profileId: _settings.activeProfile?.id,
+        );
+        _transitionTimer.resetWindDownProgress();
+        _goodnightTimer.resetSession();
+        _updateSettings(
+          _settings.copyWith(transitionTimerConfig: unlockedConfig),
+        );
         setState(() {
           _goodnightActive = false;
+          _activeTransitionCutoff = TransitionTargetStatus.inactive;
           _idleState = KidIdleState.active;
         });
-        _goodnightTimer.resetSession();
         unawaited(_wakeLock.markCardActive());
         return;
       }
@@ -1256,6 +1654,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             availableTopics: _availableTopics,
             onEnterKidsZone: _enterKidsZone,
             recallLedger: _libraryPackManager?.recalls,
+            onPublishRemoteTimer: _publishRemoteTimerState,
+            clock: widget.clock,
           ),
         ),
       );
@@ -1284,6 +1684,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (_ownsGoogleOAuth) {
       _googleOAuthService.dispose();
     }
+    _remoteTimerPollTimer?.cancel();
+    _transitionTimer.dispose();
     _goodnightTimer.dispose();
     _idleController.dispose();
     unawaited(_entitlementService?.dispose());
@@ -1309,10 +1711,15 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       // Parent Zone left open is still open after the app comes back, and
       // the Kids Zone is still gated (A-GATE-1).
       _idleController.pause();
+      _transitionTimer.pause();
+      _remoteTimerPollTimer?.cancel();
+      _remoteTimerPollTimer = null;
       unawaited(_wakeLock.onAppBackgrounded());
       unawaited(_feedController?.pauseAllAudio() ?? _voicePlayer.stop());
     } else if (state == AppLifecycleState.resumed) {
       _syncIdleMonitor();
+      _transitionTimer.resume();
+      _syncRemoteTimerPoll();
       if (_settings.onboardingCompleted && !_goodnightActive) {
         unawaited(_wakeLock.onAppResumed());
       }
@@ -1410,6 +1817,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               isDeviceHome: true,
               onEnterKidsZone: _enterKidsZone,
               recallLedger: _libraryPackManager?.recalls,
+              onPublishRemoteTimer: _publishRemoteTimerState,
+              clock: widget.clock,
             );
           }
 
@@ -1430,6 +1839,11 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
                     if (_goodnightActive)
                       GoodnightScreen(
                         childName: activeProfile.name,
+                        category: _activeTransitionCutoff.category ??
+                            TransitionCategory.bedtime,
+                        languageCode:
+                            _primaryLanguageForProfile(activeProfile),
+                        quietUntilTime: _activeTransitionCutoff.quietUntilTime,
                         onGrownUpContinue: () =>
                             unawaited(_openParentGateAndZone(
                           resumeFromGoodnight: true,
@@ -1458,6 +1872,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
                         items: _feedItems,
                         voicePlayer: _voicePlayer,
                         allowedServerPort: _cardServer.port,
+                        childName: activeProfile.name,
                         onCardViewed: _handleCardViewed,
                         onCardCompleted: _handleCardCompleted,
                         onUserActivity: _registerKidActivity,

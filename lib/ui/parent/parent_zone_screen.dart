@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
 import '../../models/parent_studio_card.dart';
+import '../../models/transition_timer_models.dart';
 import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../../services/family_cloud/family_cloud_models.dart';
@@ -24,6 +25,7 @@ import 'profiles_tab.dart';
 import 'recalled_cards_notice.dart';
 import 'recently_seen_tab.dart';
 import 'suggest_and_about_tab.dart';
+import 'transition_timer_tab.dart';
 
 /// Parent Zone host screen. On a kid device it is reachable only after the
 /// Parent Gate. On a device set to open in the Parent Zone
@@ -60,6 +62,8 @@ class ParentZoneScreen extends StatefulWidget {
     this.parentGateGuard,
     this.onEntitlementUpdated,
     this.availableTopics = const <String>{},
+    this.onPublishRemoteTimer,
+    this.clock,
   });
 
   final AppSettings initialSettings;
@@ -102,6 +106,9 @@ class ParentZoneScreen extends StatefulWidget {
   final ParentGateGuard? parentGateGuard;
   final void Function(EntitlementSnapshot snapshot)? onEntitlementUpdated;
   final Set<String> availableTopics;
+  final Future<String?> Function(TransitionTimerConfig config)?
+      onPublishRemoteTimer;
+  final DateTime Function()? clock;
 
   @override
   State<ParentZoneScreen> createState() => _ParentZoneScreenState();
@@ -109,13 +116,43 @@ class ParentZoneScreen extends StatefulWidget {
 
 class _ParentZoneScreenState extends State<ParentZoneScreen> {
   late AppSettings _settings;
-  int _tabIndex = 0;
+  late int _tabIndex;
+
+  static int resolveInitialTabIndex(AppSettings settings) {
+    return switch (settings.parentZoneLandingPage) {
+      ParentZoneLandingPage.transitionTimer => 0,
+      ParentZoneLandingPage.parentStudio => 1,
+      ParentZoneLandingPage.controls => 4,
+      ParentZoneLandingPage.lastVisited =>
+        _indexForTabKey(settings.lastVisitedParentTab),
+    };
+  }
+
+  static int _indexForTabKey(String rawKey) => switch (rawKey) {
+        'timer' => 0,
+        'studio' => 1,
+        'profiles' => 2,
+        'history' => 3,
+        'controls' => 4,
+        'suggest' => 5,
+        _ => 0,
+      };
+
+  static String _tabKeyForIndex(int index) => switch (index) {
+        0 => 'timer',
+        1 => 'studio',
+        2 => 'profiles',
+        3 => 'history',
+        4 => 'controls',
+        5 => 'suggest',
+        _ => 'timer',
+      };
 
   @override
   void initState() {
     super.initState();
     _settings = widget.initialSettings;
-    _tabIndex = 0;
+    _tabIndex = resolveInitialTabIndex(_settings);
   }
 
   @override
@@ -127,8 +164,14 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   }
 
   void _applySettings(AppSettings updated) {
-    setState(() => _settings = updated);
-    widget.onSettingsChanged(updated);
+    final next = updated.parentZoneLandingPage ==
+                ParentZoneLandingPage.lastVisited &&
+            _settings.parentZoneLandingPage !=
+                ParentZoneLandingPage.lastVisited
+        ? updated.copyWith(lastVisitedParentTab: _tabKeyForIndex(_tabIndex))
+        : updated;
+    setState(() => _settings = next);
+    widget.onSettingsChanged(next);
   }
 
   Future<void> _openPaywall() async {
@@ -243,76 +286,107 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
         widget.onEnterKidsZone != null && _settings.profiles.isNotEmpty;
     final recallLedger = widget.recallLedger;
     final unseenRecalls = recallLedger?.unseenNoteCount ?? 0;
+    final isCompact =
+        _settings.parentZoneLayoutDensity == ParentZoneLayoutDensity.compact;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.isDeviceHome ? 'Parent Studio & Zone' : 'Parent Zone',
-          style: const TextStyle(fontWeight: FontWeight.w800),
+    final baseTheme = Theme.of(context);
+    final zonedTheme = baseTheme.copyWith(
+      visualDensity:
+          isCompact ? VisualDensity.compact : VisualDensity.standard,
+    );
+
+    return Theme(
+      data: zonedTheme,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text(
+            'Parent Zone',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          automaticallyImplyLeading: false,
+          leading: widget.isDeviceHome || hasKidsZoneSwitch
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: 'Back to Kid Feed',
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+          actions: [
+            if (hasKidsZoneSwitch)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('parent-zone-kids-zone-btn'),
+                  onPressed: _switchToKidsZone,
+                  icon: const Icon(Icons.child_care_rounded, size: 18),
+                  label: const Text('Kids Zone'),
+                ),
+              ),
+          ],
         ),
-        automaticallyImplyLeading: false,
-        leading: widget.isDeviceHome || hasKidsZoneSwitch
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                tooltip: 'Back to Kid Feed',
-                onPressed: () => Navigator.of(context).pop(),
+        body: Column(
+          children: [
+            if (recallLedger != null && unseenRecalls > 0)
+              RecallNoticeBanner(
+                unseenCount: unseenRecalls,
+                onOpen: _openRecalledCards,
               ),
-        actions: [
-          if (hasKidsZoneSwitch)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilledButton.tonalIcon(
-                key: const ValueKey('parent-zone-kids-zone-btn'),
-                onPressed: _switchToKidsZone,
-                icon: const Icon(Icons.child_care_rounded, size: 18),
-                label: const Text('Kids Zone'),
-              ),
+            Expanded(child: _buildTab(activeProfile)),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          height: isCompact ? 62 : null,
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) {
+            setState(() => _tabIndex = idx);
+            final key = _tabKeyForIndex(idx);
+            if (_settings.parentZoneLandingPage ==
+                    ParentZoneLandingPage.lastVisited &&
+                _settings.lastVisitedParentTab != key) {
+              _applySettings(_settings.copyWith(lastVisitedParentTab: key));
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.timer_rounded),
+              label: 'Timer',
             ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (recallLedger != null && unseenRecalls > 0)
-            RecallNoticeBanner(
-              unseenCount: unseenRecalls,
-              onOpen: _openRecalledCards,
+            NavigationDestination(
+              icon: Icon(Icons.auto_awesome_rounded),
+              label: 'Studio',
             ),
-          Expanded(child: _buildTab(activeProfile)),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.auto_awesome_rounded),
-            label: 'Studio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.child_care_rounded),
-            label: 'Profiles',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_rounded),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.tune_rounded),
-            label: 'Controls',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.lightbulb_outline_rounded),
-            label: 'Suggest',
-          ),
-        ],
+            NavigationDestination(
+              icon: Icon(Icons.child_care_rounded),
+              label: 'Profiles',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history_rounded),
+              label: 'History',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.tune_rounded),
+              label: 'Controls',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.lightbulb_outline_rounded),
+              label: 'Suggest',
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildTab(KidProfile? activeProfile) {
     return switch (_tabIndex) {
-      0 => widget.studioRepository != null
+      0 => TransitionTimerTab(
+          settings: _settings,
+          onSettingsChanged: _applySettings,
+          clock: widget.clock,
+          onPublishRemoteTimer: widget.onPublishRemoteTimer,
+          onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),
+        ),
+      1 => widget.studioRepository != null
           ? ParentStudioTab(
               settings: _settings,
               repository: widget.studioRepository!,
@@ -326,18 +400,18 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
               onOpenStudioEditor: widget.onOpenStudioEditor,
             )
           : const Center(child: Text('Parent Studio storage initializing…')),
-      1 => ProfilesTab(
+      2 => ProfilesTab(
           settings: _settings,
           onSettingsChanged: _applySettings,
         ),
-      2 => activeProfile != null
+      3 => activeProfile != null
           ? RecentlySeenTab(
               profile: activeProfile,
               onProfileChanged: (p) =>
                   _applySettings(_settings.updateProfile(p)),
             )
           : const Center(child: Text('Add a child profile first.')),
-      3 => ContentControlsTab(
+      4 => ContentControlsTab(
           settings: _settings,
           profile: activeProfile,
           stateStore: widget.stateStore,
@@ -350,6 +424,12 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           onDeviceStartZoneChanged: widget.parentGateGuard == null
               ? null
               : (zone) => unawaited(_changeStartZone(zone)),
+          onOpenTransitionTimer: () {
+            setState(() => _tabIndex = 0);
+            if (_settings.lastVisitedParentTab != 'timer') {
+              _applySettings(_settings.copyWith(lastVisitedParentTab: 'timer'));
+            }
+          },
           recalledCardCount: widget.recallLedger?.notes.length ?? 0,
           onOpenRecalledCards: () => unawaited(_openRecalledCards()),
           onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),

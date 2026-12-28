@@ -1,1 +1,1 @@
-Read and follow @AGENTS.md (shared rules); Antigravity updates `STATUS-gemini.md`, on its own worktree and branch.
+Read and follow @AGENTS.md (shared rules). Key reminders: Antigravity updates `STATUS-gemini.md` in its own worktree (`C:\StriatumOS\yourtinysyllabus-app-gemini`) on its own branch; one-way Parent Gate (`A-GATE-1`, `A-GATE-2`); fail-closed `state == "library"` (`A-APPROVE-1`); pass `--dart-define=YTS_GOOGLE_OAUTH_CLIENT_ID=<id>` on release/device builds (no secrets); CocoaPods notes are non-blocking on Windows (macOS Xcode only).

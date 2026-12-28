@@ -1,3 +1,5 @@
+import 'transition_timer_models.dart';
+
 enum CardReviewStatus { draft, reviewed, archived }
 
 enum CardSourceBucket { library, parentStudio, bundledSample }
@@ -18,7 +20,7 @@ class LearningCard {
     this.seriesId,
     this.seriesOrder,
     this.seriesTotal,
-    this.estimatedSeconds = 60,
+    this.estimatedSeconds = defaultEstimatedDurationSec,
     this.packId,
     this.sha256,
     this.bundleFolder,
@@ -38,7 +40,11 @@ class LearningCard {
     this.family,
     this.graduationKey,
     this.formatVersion,
+    this.transitionCategory,
+    this.transitionRole,
   });
+
+  static const int defaultEstimatedDurationSec = 60;
 
   final String id;
   final String title;
@@ -105,6 +111,18 @@ class LearningCard {
 
   /// Template version (`format_version`); a new one restarts the repeat count.
   final int? formatVersion;
+
+  /// Optional `-v2` transition category (`transition`: bedtime, mealtime, etc.).
+  final TransitionCategory? transitionCategory;
+
+  /// Optional `-v2` transition role (`role`: `wind_down` | `goodbye`).
+  final TransitionCardRole? transitionRole;
+
+  bool get isTransitionCard => transitionRole != null;
+
+  /// Safe positive duration estimate in seconds for clock-time budgeting.
+  int get estimatedDurationSec =>
+      estimatedSeconds > 0 ? estimatedSeconds : defaultEstimatedDurationSec;
 
   bool get hasLadderRung => ladderRungId != null && ladderRungId!.isNotEmpty;
 
@@ -256,6 +274,9 @@ class LearningCard {
     if (family != null) 'family': family,
     if (graduationKey != null) 'graduationKey': graduationKey,
     if (formatVersion != null) 'formatVersion': formatVersion,
+    if (transitionCategory != null) 'transition': transitionCategory!.wireName,
+    if (transitionRole != null) 'role': transitionRole!.wireName,
+    'estimated_duration_sec': estimatedDurationSec,
   };
 
   factory LearningCard.fromJson(Map<String, dynamic> json) {
@@ -307,6 +328,7 @@ class LearningCard {
 
     final ladder = parseLadder(json['ladder']);
     final ages = parseAges(json);
+    final transitionMeta = TransitionCardMetadata.parseFromJson(json);
     final rawSeries = json['series'];
     final series = rawSeries is Map ? rawSeries : const {};
 
@@ -344,9 +366,9 @@ class LearningCard {
           (json['series_total'] as num?)?.toInt() ??
           (series['total'] as num?)?.toInt(),
       estimatedSeconds:
-          (json['estimatedSeconds'] as num?)?.toInt() ??
-          (json['estimated_seconds'] as num?)?.toInt() ??
-          60,
+          transitionMeta.estimatedDurationSec ?? defaultEstimatedDurationSec,
+      transitionCategory: transitionMeta.transition,
+      transitionRole: transitionMeta.role,
       packId: (json['packId'] ?? json['pack_id'])?.toString(),
       sha256: json['sha256']?.toString(),
       bundleFolder: json['bundleFolder']?.toString(),

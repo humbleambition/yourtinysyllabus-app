@@ -1,10 +1,45 @@
 import '../services/family_cloud/family_cloud_models.dart';
 import '../services/library_packs/library_pack_source.dart';
 import 'kid_profile.dart';
+import 'transition_timer_models.dart';
 
 enum StartOnMode {
   randomFeed,
   topicPicker,
+}
+
+/// Which tab opens by default after entering Parent Zone.
+/// Always falls back safely to [transitionTimer] when unset or unreadable.
+enum ParentZoneLandingPage {
+  transitionTimer('Default (Transition Timer)'),
+  parentStudio('Parent Studio'),
+  controls('Controls'),
+  lastVisited('Last Visited');
+
+  const ParentZoneLandingPage(this.label);
+  final String label;
+
+  static ParentZoneLandingPage parse(Object? raw) {
+    final name = raw?.toString().trim();
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return transitionTimer;
+  }
+}
+
+/// Optional layout density preference inside the shared Parent Zone shell.
+enum ParentZoneLayoutDensity {
+  standard('Standard'),
+  compact('Compact');
+
+  const ParentZoneLayoutDensity(this.label);
+  final String label;
+
+  static ParentZoneLayoutDensity parse(Object? raw) {
+    final name = raw?.toString().trim();
+    return name == compact.name ? compact : standard;
+  }
 }
 
 /// Which zone this device opens in. Chosen per device, kept on the device, and
@@ -56,6 +91,10 @@ class AppSettings {
     this.onboardingCompleted = false,
     this.startOnMode = StartOnMode.randomFeed,
     this.goodnightTimerMode = GoodnightTimerMode.off,
+    this.transitionTimerConfig = const TransitionTimerConfig(),
+    this.parentZoneLandingPage = ParentZoneLandingPage.transitionTimer,
+    this.lastVisitedParentTab = 'timer',
+    this.parentZoneLayoutDensity = ParentZoneLayoutDensity.standard,
     this.offlineBankDuration = OfflineBankDuration.min30,
     this.parentStudioCapMb = 250,
     this.deviceStartZone = DeviceStartZone.kidsZone,
@@ -77,7 +116,26 @@ class AppSettings {
   final bool onboardingCompleted;
   final StartOnMode startOnMode;
   final GoodnightTimerMode goodnightTimerMode;
+  final TransitionTimerConfig transitionTimerConfig;
+  final ParentZoneLandingPage parentZoneLandingPage;
+  final String lastVisitedParentTab;
+  final ParentZoneLayoutDensity parentZoneLayoutDensity;
   final OfflineBankDuration offlineBankDuration;
+
+  static const Set<String> validParentTabKeys = {
+    'timer',
+    'studio',
+    'profiles',
+    'history',
+    'controls',
+    'suggest',
+  };
+
+  static String normalizeParentTabKey(Object? raw) {
+    final key = raw?.toString().trim();
+    if (key != null && validParentTabKeys.contains(key)) return key;
+    return 'timer';
+  }
   final int parentStudioCapMb;
 
   /// Where this device opens; see [DeviceStartZone].
@@ -158,6 +216,10 @@ class AppSettings {
     bool? onboardingCompleted,
     StartOnMode? startOnMode,
     GoodnightTimerMode? goodnightTimerMode,
+    TransitionTimerConfig? transitionTimerConfig,
+    ParentZoneLandingPage? parentZoneLandingPage,
+    String? lastVisitedParentTab,
+    ParentZoneLayoutDensity? parentZoneLayoutDensity,
     OfflineBankDuration? offlineBankDuration,
     int? parentStudioCapMb,
     DeviceStartZone? deviceStartZone,
@@ -179,6 +241,13 @@ class AppSettings {
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
       startOnMode: startOnMode ?? this.startOnMode,
       goodnightTimerMode: goodnightTimerMode ?? this.goodnightTimerMode,
+      transitionTimerConfig:
+          transitionTimerConfig ?? this.transitionTimerConfig,
+      parentZoneLandingPage:
+          parentZoneLandingPage ?? this.parentZoneLandingPage,
+      lastVisitedParentTab: lastVisitedParentTab ?? this.lastVisitedParentTab,
+      parentZoneLayoutDensity:
+          parentZoneLayoutDensity ?? this.parentZoneLayoutDensity,
       offlineBankDuration: offlineBankDuration ?? this.offlineBankDuration,
       parentStudioCapMb: parentStudioCapMb ?? this.parentStudioCapMb,
       deviceStartZone: deviceStartZone ?? this.deviceStartZone,
@@ -206,6 +275,10 @@ class AppSettings {
         'onboardingCompleted': onboardingCompleted,
         'startOnMode': startOnMode.name,
         'goodnightTimerMode': goodnightTimerMode.name,
+        'transitionTimerConfig': transitionTimerConfig.toJson(),
+        'parentZoneLandingPage': parentZoneLandingPage.name,
+        'lastVisitedParentTab': normalizeParentTabKey(lastVisitedParentTab),
+        'parentZoneLayoutDensity': parentZoneLayoutDensity.name,
         'offlineBankDuration': offlineBankDuration.name,
         'parentStudioCapMb': parentStudioCapMb,
         'deviceStartZone': deviceStartZone.name,
@@ -272,6 +345,14 @@ class AppSettings {
       onboardingCompleted: (json['onboardingCompleted'] as bool?) ?? false,
       startOnMode: parseStartMode(json['startOnMode']?.toString()),
       goodnightTimerMode: parseTimer(json['goodnightTimerMode']?.toString()),
+      transitionTimerConfig:
+          TransitionTimerConfig.fromJson(json['transitionTimerConfig']),
+      parentZoneLandingPage:
+          ParentZoneLandingPage.parse(json['parentZoneLandingPage']),
+      lastVisitedParentTab:
+          normalizeParentTabKey(json['lastVisitedParentTab']),
+      parentZoneLayoutDensity:
+          ParentZoneLayoutDensity.parse(json['parentZoneLayoutDensity']),
       offlineBankDuration: parseBank(json['offlineBankDuration']?.toString()),
       parentStudioCapMb: (json['parentStudioCapMb'] as num?)?.toInt() ?? 250,
       deviceStartZone: DeviceStartZone.parse(
