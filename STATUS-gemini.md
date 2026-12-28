@@ -1,27 +1,27 @@
 # STATUS: yourtinysyllabus-app (Gemini / Antigravity)
-Updated: 2026-12-28 20:29 by Gemini
+Updated: 2026-12-28 20:42 by Gemini
 State: waiting on Jen
-One-line summary: Built the clock-time Transition Timer with adaptive wind-down, unified Parent Zone landing and Controls override, Family Cloud remote timer trigger and warning banner, and agy-readiness docs on feat/transition-timer-and-agy-readiness; 0 analyze issues and 268/268 tests passing; not merged or pushed.
+One-line summary: Merged feat/transition-timer-and-agy-readiness (f8b967a, carrying docs/agy-solo-workflow 5903302) into main (3e3c6df), verified 0 analyze issues, 268/268 tests passing, and 0 secret matches, and pushed main to origin.
 
 ## Done this session
-• Built clock-time Transition Timer models, schema adapter for upcoming card metadata, inclusive copy in en/zh-TW/es, adaptive wind-down engine and controller, and bedtime Quiet-until-morning window.
-• Unified Parent Zone layout shell across devices, defaulted post-gate landing to Transition Timer, and added Controls landing-page selector, Reset to Default, and layout-density preference with safe fallbacks.
-• Added Family Cloud remote timer state sync across all cloud providers under the Wi-Fi rule, plus the explicit inline connectivity/delay warning banner.
-• Serialized local settings saves to prevent a race between tab and zone updates, kept Parent Gate strictly at the boundary/purchases/zone flip, and updated agy-readiness docs while leaving Claude files intact.
-• Verified 0 analyze issues, 268/268 tests passing, and clean secret scan on the feature branch.
+• Confirmed both main and Gemini worktrees were clean and f8b967a was the branch tip.
+• Merged feat/transition-timer-and-agy-readiness into main as merge commit 3e3c6df with no conflicts.
+• Verified 0 analyzer issues, 268/268 tests passing, and 0 secret matches on the merged diff.
+• Pushed main to origin with a normal push; main and origin/main matched 3e3c6df before this status update.
+• Left Claude archive files, sibling repos, and iOS targets untouched.
 
 ## Next step
-• Review and merge feat/transition-timer-and-agy-readiness into main when ready, then test Transition Timer and Family Cloud remote triggers on real phones.
+• Pull main on macOS and build for the iPhone Duo to test Transition Timer and Family Cloud remote triggers.
 
 ## Waiting on Jen
-• Decide when to merge feat/transition-timer-and-agy-readiness (including docs/agy-solo-workflow) into main.
+• Pull main on macOS and build for the iPhone Duo.
 • Decide whether to rename or keep the onboarding "Only grown-ups" start-zone label.
-• Pull main on macOS to build for iPhone Duo and test real-device flows.
 
 ## Blockers
 • none
 
 ## Log
+• 2026-12-28 Gemini: Merged feat/transition-timer-and-agy-readiness (f8b967a) into main (3e3c6df); 0 analyze issues, 268/268 tests passing, 0 secret matches; pushed main to origin.
 • 2026-12-28 Gemini: Built clock-time Transition Timer, unified Parent Zone landing + Controls override, Family Cloud remote timer trigger + warning banner, and agy-readiness docs on feat/transition-timer-and-agy-readiness; 0 analyze issues, 268/268 tests passing, secret scan clean; not merged or pushed.
 • 2026-12-28 Gemini: Added the agy-only workflow cheat sheet on docs/agy-solo-workflow (docs only, kept Claude files as 1-week fallback); not merged or pushed.
 • 2026-12-27 Gemini: Merged feat/demo-20-library-cards (06d5557) into main (4aaa3a0); 20 approved cards (0 problems), 0 analyze issues, 257/257 tests passing, secret scan clean; pushed main to origin.
