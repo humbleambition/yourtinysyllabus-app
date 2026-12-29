@@ -1,26 +1,27 @@
 # STATUS: yourtinysyllabus-app (Gemini / Antigravity)
-Updated: 2026-12-29 11:46 by Gemini
+Updated: 2026-12-29 16:09 by Gemini
 State: waiting on Jen
-One-line summary: Applied all 9 iPhone Duo walkthrough fixes and v2 alignment on main, verified 0 analyze issues, 282/282 tests passing, and 0 secret matches, and committed locally on main (not pushed).
+One-line summary: Refined Parent Zone, unified Transition Timer card with multi-child targeting, cleaned Kid Profiles/History/Controls, added per-child topic tickers and bulk toggle; 0 analyze issues, 296/296 tests passing, 0 secret matches, committed on main (not pushed).
 
 ## Done this session
-• Updated Support email to jen@striatumos.consulting, renamed onboarding start-zone choice to Kids Zone / Parent Zone with inclusive "your grown-up" wording (and aligned store review notes).
-• Replaced the raw JSON backup modal with Save / Restore Profiles & Settings (up to 2 dated on-device snapshots, keeping device start zone per A-GATE-1).
-• Hardened remote timer payload with type marker and collision guards, added two-device child-folder polling and Google Drive empty-folder guard.
-• Added interior drag scroll-locking for interactive cards, hid the card top-right language switcher on served library HTML, raised multi-language repeat gap to 20 cards, restored the Parent Gate circular hold ring with easy mental-math sums, and themed Parent Zone/Gate/Onboarding with the Tactile Storybook Editorial palette.
-• Aligned transition_modes, transition_role, exclude_from_normal_feed, graduation_policy, ladder_map, and family-to-topic parity with v2 pack exports; excluded lib_transition_v1 from normal feed and unplayed buffer math.
+• Unified Transition Timer heading/subcopy, collapsed Scheduled Timers by default (preserving bedtime Quiet until morning + Parent Gate unlock), merged Family Cloud note into the One-Off Hand-Back Timer card, and added optional activity chips plus a single unified trigger button.
+• Added pure helpers (`child_name_formatter.dart`, `profile_targeting.dart`), multi-child concurrent one-off timer targeting with stale-ID pruning and sooner-clock-time resolution, and reusable checkboxes shown only for 2+ profiles.
+• Removed `(Band ...)` / `Level ...` from Kid Profiles rows, profile editor, and onboarding birthday preview; kept inclusive `"your grown-up"` tone.
+• Made History flat for 1 child and collapsible per child for 2+, personalized Hidden Cards empty state, and swept `"this child"` out of `lib/ui`.
+• Removed duplicate Transition Timer row from Controls, collapsed Topics/Feed/Offline Storage by default, added Select All / Deselect All and per-child topic tickers + Language Rotation child chips for 2+ profiles; added 14 new tests (296/296 green).
 
 ## Next step
-• Pull main on macOS after pushing (when Jen asks) and re-run the iPhone Duo two-device walkthrough to verify touch dragging, hold ring, warm palette, and remote timer sync.
+• Confirm whether to push `main` to origin, then pull on macOS and run the iPhone Duo walkthrough covering multi-child timers, History, and Controls.
 
 ## Waiting on Jen
-• Confirm whether to push main to origin.
+• Confirm whether to push `main` to origin.
 • Run iPhone Duo walkthrough on macOS build.
 
 ## Blockers
 • none
 
 ## Log
+• 2026-12-29 Gemini: Refined Parent Zone Transition Timer, multi-child targeting, Kid Profiles, History, and Controls (deduped, collapsible, bulk toggle, per-child topic tickers) on main; 0 analyze issues, 296/296 tests passing, 0 secret matches; committed locally (not pushed).
 • 2026-12-29 Gemini: Applied iPhone Duo walkthrough fixes and v2 pack/transition alignment on main; 0 analyze issues, 282/282 tests passing, 0 secret matches; committed locally (not pushed).
 • 2026-12-28 Gemini: Merged feat/transition-timer-and-agy-readiness (f8b967a) into main (3e3c6df); 0 analyze issues, 268/268 tests passing, 0 secret matches; pushed main to origin.
 • 2026-12-28 Gemini: Built clock-time Transition Timer, unified Parent Zone landing + Controls override, Family Cloud remote timer trigger + warning banner, and agy-readiness docs on feat/transition-timer-and-agy-readiness; 0 analyze issues, 268/268 tests passing, secret scan clean; not merged or pushed.

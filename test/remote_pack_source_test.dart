@@ -607,6 +607,14 @@ void main() {
         ),
       ),
     ));
+    final storageHeader =
+        find.byKey(const ValueKey('controls-section-offline-storage'));
+    await tester.scrollUntilVisible(storageHeader, 250);
+    await tester.ensureVisible(storageHeader);
+    await tester.pumpAndSettle();
+    await tester.tap(storageHeader);
+    await tester.pumpAndSettle();
+
     final toggle = find.byKey(const ValueKey('library-pack-source-switch'));
     await tester.scrollUntilVisible(toggle, 250);
     await tester.ensureVisible(toggle);

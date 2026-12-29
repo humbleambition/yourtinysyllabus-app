@@ -140,6 +140,19 @@ void main() {
 
         final scroll = find.byType(Scrollable).first;
 
+        // Expand Offline Storage section (collapsed by default).
+        final storageHeader =
+            find.byKey(const ValueKey('controls-section-offline-storage'));
+        await tester.scrollUntilVisible(
+          storageHeader,
+          300,
+          scrollable: scroll,
+        );
+        await tester.ensureVisible(storageHeader);
+        await tester.pumpAndSettle();
+        await tester.tap(storageHeader);
+        await tester.pumpAndSettle();
+
         // Renamed storage labels & live meter live in Controls.
         await tester.scrollUntilVisible(
           find.text('YTS Offline Cards (play-time rolling queue)'),

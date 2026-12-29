@@ -597,6 +597,13 @@ void main() {
       final dir = await _tempDir(tester);
       await pumpApp(tester, dir, seed: settings(DeviceStartZone.parentZone));
       await tester.tap(find.text('Controls'));
+      final feedSection =
+          find.byKey(const ValueKey('controls-section-feed-parent'));
+      await _settle(tester, () => feedSection.evaluate().isNotEmpty);
+      await tester.ensureVisible(feedSection);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(feedSection);
+      await tester.pumpAndSettle();
       final toKids = find.descendant(
         of: find.byKey(const ValueKey('device-start-zone')),
         matching: find.text('Kids Zone'),
@@ -640,6 +647,13 @@ void main() {
         ),
       );
       await tester.tap(find.text('Controls'));
+      final feedSection =
+          find.byKey(const ValueKey('controls-section-feed-parent'));
+      await _settle(tester, () => feedSection.evaluate().isNotEmpty);
+      await tester.ensureVisible(feedSection);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(feedSection);
+      await tester.pumpAndSettle();
       final toParent = find.descendant(
         of: find.byKey(const ValueKey('device-start-zone')),
         matching: find.text('Parent Zone'),

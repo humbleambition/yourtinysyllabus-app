@@ -621,15 +621,28 @@ void main() {
 
       await tester.tap(find.text('Controls'));
       await tester.pumpAndSettle();
+      final feedHeader =
+          find.byKey(const ValueKey('controls-section-feed-parent'));
+      final controlsScroll = find.descendant(
+        of: find.byType(ContentControlsTab),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        feedHeader,
+        300,
+        scrollable: controlsScroll,
+      );
+      await tester.ensureVisible(feedHeader);
+      await tester.pumpAndSettle();
+      await tester.tap(feedHeader);
+      await tester.pumpAndSettle();
+
       final landingSelector =
           find.byKey(const ValueKey('parent-landing-page-selector'));
       await tester.scrollUntilVisible(
         landingSelector,
         300,
-        scrollable: find.descendant(
-          of: find.byType(ContentControlsTab),
-          matching: find.byType(Scrollable),
-        ),
+        scrollable: controlsScroll,
       );
       expect(landingSelector, findsOneWidget);
     });

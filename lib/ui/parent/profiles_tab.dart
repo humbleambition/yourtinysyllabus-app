@@ -50,7 +50,7 @@ class ProfilesTab extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Age and learning level update automatically from each child\'s birthday.',
+          'Age updates automatically from each birthday.',
           style: TextStyle(color: StorybookColors.inkSecondary),
         ),
         const SizedBox(height: 16),
@@ -75,7 +75,7 @@ class ProfilesTab extends StatelessWidget {
                 ],
               ),
               subtitle: Text(
-                'Age ${profile.ageInYears()} (Band ${profile.ageBand()}, Level ${profile.learningLevel()}) · Born ${profile.birthday.year}-${profile.birthday.month.toString().padLeft(2, '0')}-${profile.birthday.day.toString().padLeft(2, '0')}',
+                'Age ${profile.ageInYears()} · Born ${profile.birthday.year}-${profile.birthday.month.toString().padLeft(2, '0')}-${profile.birthday.day.toString().padLeft(2, '0')}',
               ),
               onTap: () => onSettingsChanged(
                 settings.copyWith(activeProfileId: profile.id),
@@ -191,7 +191,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
               leading: const Icon(Icons.cake_rounded),
               title: const Text('Birthday'),
               subtitle: Text(
-                '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()} (${preview.ageBand()})',
+                '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()}',
               ),
               trailing: TextButton(
                 onPressed: () async {

@@ -207,7 +207,14 @@ class AppSettings {
     final nextActive = (activeProfileId == profileId)
         ? (next.isNotEmpty ? next.first.id : null)
         : activeProfileId;
-    return copyWith(profiles: next, activeProfileId: nextActive);
+    final nextTimerConfig = transitionTimerConfig.pruneStaleProfileIds(
+      next.map((p) => p.id),
+    );
+    return copyWith(
+      profiles: next,
+      activeProfileId: nextActive,
+      transitionTimerConfig: nextTimerConfig,
+    );
   }
 
   AppSettings copyWith({
@@ -345,8 +352,10 @@ class AppSettings {
       onboardingCompleted: (json['onboardingCompleted'] as bool?) ?? false,
       startOnMode: parseStartMode(json['startOnMode']?.toString()),
       goodnightTimerMode: parseTimer(json['goodnightTimerMode']?.toString()),
-      transitionTimerConfig:
-          TransitionTimerConfig.fromJson(json['transitionTimerConfig']),
+      transitionTimerConfig: profiles.isEmpty
+          ? TransitionTimerConfig.fromJson(json['transitionTimerConfig'])
+          : TransitionTimerConfig.fromJson(json['transitionTimerConfig'])
+              .pruneStaleProfileIds(profiles.map((p) => p.id)),
       parentZoneLandingPage:
           ParentZoneLandingPage.parse(json['parentZoneLandingPage']),
       lastVisitedParentTab:

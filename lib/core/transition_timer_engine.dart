@@ -101,7 +101,6 @@ class TransitionTimerEngine {
   }) {
     final localNow = now.toLocal();
     final windDownWindowSec = config.windDownWindowSec;
-    final unlockedKey = config.unlockedScheduleKey;
 
     TransitionTargetStatus? activeCutoff;
     TransitionTargetStatus? earliestUpcoming;
@@ -111,11 +110,35 @@ class TransitionTimerEngine {
         activeCutoff = candidate;
         return;
       }
-      // Prefer quiet-until-morning windows over ordinary cutoffs, then one-offs.
+      // Prefer quiet-until-morning windows over ordinary cutoffs.
       if (candidate.isQuietUntilMorning && !activeCutoff!.isQuietUntilMorning) {
         activeCutoff = candidate;
-      } else if (candidate.isOneOff && !activeCutoff!.isOneOff && !activeCutoff!.isQuietUntilMorning) {
+        return;
+      }
+      if (!candidate.isQuietUntilMorning && activeCutoff!.isQuietUntilMorning) {
+        return;
+      }
+      // Otherwise resolve overlapping cutoffs by sooner clock time,
+      // tie-breaking by one-off then occurrence key for determinism.
+      final candTarget = candidate.targetAt;
+      final bestTarget = activeCutoff!.targetAt;
+      if (candTarget != null && bestTarget != null) {
+        if (candTarget.isBefore(bestTarget)) {
+          activeCutoff = candidate;
+          return;
+        }
+        if (candTarget.isAfter(bestTarget)) {
+          return;
+        }
+      }
+      if (candidate.isOneOff && !activeCutoff!.isOneOff) {
         activeCutoff = candidate;
+      } else if (candidate.isOneOff == activeCutoff!.isOneOff) {
+        final candKey = candidate.occurrenceKey ?? '';
+        final bestKey = activeCutoff!.occurrenceKey ?? '';
+        if (candKey.compareTo(bestKey) < 0) {
+          activeCutoff = candidate;
+        }
       }
     }
 
@@ -126,8 +149,17 @@ class TransitionTimerEngine {
       }
       final candTarget = candidate.targetAt;
       final bestTarget = earliestUpcoming!.targetAt;
-      if (candTarget != null &&
-          (bestTarget == null || candTarget.isBefore(bestTarget))) {
+      if (candTarget != null && bestTarget != null) {
+        if (candTarget.isBefore(bestTarget)) {
+          earliestUpcoming = candidate;
+        } else if (candTarget.isAtSameMomentAs(bestTarget)) {
+          final candKey = candidate.occurrenceKey ?? '';
+          final bestKey = earliestUpcoming!.occurrenceKey ?? '';
+          if (candKey.compareTo(bestKey) < 0) {
+            earliestUpcoming = candidate;
+          }
+        }
+      } else if (candTarget != null && bestTarget == null) {
         earliestUpcoming = candidate;
       }
     }
@@ -164,7 +196,7 @@ class TransitionTimerEngine {
 
       if (windowStartDate != null && schedule.appliesToDate(windowStartDate)) {
         final key = 'quiet:${schedule.id}:${_dateKey(windowStartDate)}';
-        if (unlockedKey != key) {
+        if (!config.isOccurrenceUnlocked(key)) {
           final targetAt = schedule.targetTime.onDate(windowStartDate);
           considerCutoff(
             TransitionTargetStatus(
@@ -186,11 +218,10 @@ class TransitionTimerEngine {
       }
     }
 
-    // 2. Check active one-off hand-back timer.
-    final oneOff = config.oneOffTimer;
-    if (oneOff != null &&
-        oneOff.active &&
-        oneOff.appliesToProfile(profileId)) {
+    // 2. Check active one-off hand-back timers (overlapping timers resolved by
+    // sooner clock time).
+    for (final oneOff in config.allOneOffTimers) {
+      if (!oneOff.active || !oneOff.appliesToProfile(profileId)) continue;
       final targetLocal = oneOff.targetAt.toLocal();
       final key = 'oneoff:${oneOff.id}';
       if (!localNow.isBefore(targetLocal)) {
@@ -242,7 +273,7 @@ class TransitionTimerEngine {
           schedule.appliesToDate(todayDate) &&
           !localNow.isBefore(todayTarget) &&
           localNow.difference(todayTarget) <= const Duration(minutes: 15) &&
-          unlockedKey != todayKey) {
+          !config.isOccurrenceUnlocked(todayKey)) {
         considerCutoff(
           TransitionTargetStatus(
             phase: TransitionPhase.cutoff,
@@ -269,7 +300,7 @@ class TransitionTimerEngine {
                 schedule.quietUntilMorningEnabled
             ? 'quiet:${schedule.id}:${_dateKey(d)}'
             : 'rec:${schedule.id}:${_dateKey(d)}';
-        if (unlockedKey == occKey) continue;
+        if (config.isOccurrenceUnlocked(occKey)) continue;
 
         final remSec = max(1, occTarget.difference(localNow).inSeconds);
         considerUpcoming(
@@ -308,15 +339,15 @@ class TransitionTimerEngine {
   }) {
     final status = evaluate(config, now: now, profileId: profileId);
     final utcNow = now.toUtc();
-    if (status.isOneOff) {
-      return config.copyWith(
-        clearOneOffTimer: true,
-        updatedAt: utcNow,
-      );
+    if (status.isOneOff &&
+        status.occurrenceKey != null &&
+        status.occurrenceKey!.startsWith('oneoff:')) {
+      final timerId = status.occurrenceKey!.substring('oneoff:'.length);
+      return config.removeOneOffTimer(timerId, updatedAt: utcNow);
     }
     if (status.occurrenceKey != null && status.occurrenceKey!.isNotEmpty) {
-      return config.copyWith(
-        unlockedScheduleKey: status.occurrenceKey,
+      return config.withUnlockedOccurrence(
+        status.occurrenceKey!,
         updatedAt: utcNow,
       );
     }

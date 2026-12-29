@@ -383,7 +383,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             leading: const Icon(Icons.cake_rounded, color: StorybookColors.accentCoralBtn),
             title: const Text('Birthday'),
             subtitle: Text(
-              '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()} (Band ${preview.ageBand()})',
+              '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()}',
             ),
             trailing: const Icon(Icons.edit_calendar_rounded),
             onTap: _pickBirthday,
@@ -551,8 +551,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         const SizedBox(height: 8),
         Text(
           _startZone == DeviceStartZone.kidsZone
-              ? 'Opens in the Kids Zone for your child. Your grown-up can hold the top-right corner for 3 seconds to open the Parent Zone.'
-              : 'Opens in the Parent Zone for your grown-up. Tap Kids Zone anytime to hand this device to a child.',
+              ? 'Opens in the Kids Zone for ${profile.name}. Your grown-up can hold the top-right corner for 3 seconds to open the Parent Zone.'
+              : 'Opens in the Parent Zone for your grown-up. Tap Kids Zone anytime to hand this device to ${profile.name}.',
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
         ),

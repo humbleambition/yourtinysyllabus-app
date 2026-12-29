@@ -821,6 +821,13 @@ void main() {
 
         // Verify dynamic topic toggle works (`space_missions` starts off by default).
         expect(profile.enabledTopics.contains('space_missions'), isFalse);
+        final topicsHeader = find.byKey(const ValueKey('controls-section-topics'));
+        await tester.scrollUntilVisible(topicsHeader, 250);
+        await tester.ensureVisible(topicsHeader);
+        await tester.pumpAndSettle();
+        await tester.tap(topicsHeader);
+        await tester.pumpAndSettle();
+
         final spaceTopicFinder = find.byKey(
           const ValueKey('topic-switch-space_missions'),
         );
@@ -831,7 +838,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(profile.enabledTopics.contains('space_missions'), isTrue);
 
-        // Scroll through offline bank options & verify 15 / 30 / 60 / 120 min chips.
+        // Expand Offline Storage and verify 15 / 30 / 60 / 120 min chips.
+        final storageHeader =
+            find.byKey(const ValueKey('controls-section-offline-storage'));
+        await tester.scrollUntilVisible(storageHeader, 300);
+        await tester.ensureVisible(storageHeader);
+        await tester.pumpAndSettle();
+        await tester.tap(storageHeader);
+        await tester.pumpAndSettle();
+
         final chip60Finder = find.text('60 min (~240 MB)');
         await tester.scrollUntilVisible(chip60Finder, 300);
         await tester.ensureVisible(chip60Finder);

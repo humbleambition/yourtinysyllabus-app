@@ -252,7 +252,11 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
   Future<void> _openRecalledCards() async {
     final ledger = widget.recallLedger;
     if (ledger == null) return;
-    await showRecalledCardsDialog(context, ledger);
+    await showRecalledCardsDialog(
+      context,
+      ledger,
+      profiles: _settings.profiles,
+    );
     if (mounted) setState(() {});
   }
 
@@ -401,9 +405,9 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           settings: _settings,
           onSettingsChanged: _applySettings,
         ),
-      3 => activeProfile != null
+      3 => _settings.profiles.isNotEmpty
           ? RecentlySeenTab(
-              profile: activeProfile,
+              profiles: _settings.profiles,
               onProfileChanged: (p) =>
                   _applySettings(_settings.updateProfile(p)),
             )
@@ -421,12 +425,6 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
           onDeviceStartZoneChanged: widget.parentGateGuard == null
               ? null
               : (zone) => unawaited(_changeStartZone(zone)),
-          onOpenTransitionTimer: () {
-            setState(() => _tabIndex = 0);
-            if (_settings.lastVisitedParentTab != 'timer') {
-              _applySettings(_settings.copyWith(lastVisitedParentTab: 'timer'));
-            }
-          },
           recalledCardCount: widget.recallLedger?.notes.length ?? 0,
           onOpenRecalledCards: () => unawaited(_openRecalledCards()),
           onOpenFamilyCloud: () => unawaited(_openFamilyCloud()),

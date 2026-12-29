@@ -76,7 +76,12 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
   }
 
   String _recipientSummary(ParentStudioCardManifest card) {
-    if (card.isForAllKids) return 'All Kids';
+    if (card.isForAllKids) {
+      if (widget.settings.profiles.length == 1) {
+        return widget.settings.profiles.first.name;
+      }
+      return 'All Kids';
+    }
     final names = <String>[];
     for (final id in card.recipientProfileIds) {
       final match = widget.settings.profiles.where((p) => p.id == id);

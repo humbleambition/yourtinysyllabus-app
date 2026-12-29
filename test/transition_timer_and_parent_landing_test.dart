@@ -563,6 +563,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ContentControlsTab), findsOneWidget);
 
+      await tester.tap(find.byKey(const ValueKey('controls-section-feed-parent')));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const ValueKey('landing-opt-parentStudio')));
       await tester.pumpAndSettle();
       expect(current.parentZoneLandingPage, ParentZoneLandingPage.parentStudio);
@@ -593,6 +596,8 @@ void main() {
 
       // Reset to Default restores Transition Timer landing.
       await tester.tap(find.text('Controls'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('controls-section-feed-parent')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('landing-reset-default-btn')));
       await tester.pumpAndSettle();

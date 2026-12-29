@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/child_name_formatter.dart';
+import '../../models/kid_profile.dart';
 import '../../services/library_packs/card_recalls.dart';
 import '../theme/storybook_theme.dart';
 
@@ -57,19 +59,27 @@ class RecallNoticeBanner extends StatelessWidget {
 /// be tapped.
 Future<void> showRecalledCardsDialog(
   BuildContext context,
-  CardRecallLedger ledger,
-) async {
+  CardRecallLedger ledger, {
+  List<KidProfile> profiles = const <KidProfile>[],
+}) async {
   await showDialog<void>(
     context: context,
-    builder: (_) => _RecalledCardsDialog(ledger: ledger),
+    builder: (_) => _RecalledCardsDialog(
+      ledger: ledger,
+      profiles: profiles,
+    ),
   );
   await ledger.markNotesSeen();
 }
 
 class _RecalledCardsDialog extends StatefulWidget {
-  const _RecalledCardsDialog({required this.ledger});
+  const _RecalledCardsDialog({
+    required this.ledger,
+    required this.profiles,
+  });
 
   final CardRecallLedger ledger;
+  final List<KidProfile> profiles;
 
   @override
   State<_RecalledCardsDialog> createState() => _RecalledCardsDialogState();
@@ -97,11 +107,11 @@ class _RecalledCardsDialogState extends State<_RecalledCardsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'We pull a card back only for a serious safety, legal or '
                 'children\'s privacy reason. A recalled card is hidden from '
-                'your child and is not downloaded again.',
-                style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
+                '${ChildNameFormatter.joinAnd(widget.profiles)} and is not downloaded again.',
+                style: const TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
               ),
               const SizedBox(height: 12),
               if (notes.isEmpty)

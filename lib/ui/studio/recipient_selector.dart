@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/child_name_formatter.dart';
 import '../../models/kid_profile.dart';
 import '../../models/parent_studio_card.dart';
 import '../theme/storybook_theme.dart';
@@ -29,9 +30,10 @@ class RecipientSelector extends StatelessWidget {
   }
 
   void _toggleKid(String profileId, bool? checked) {
+    final validIds = {for (final p in profiles) p.id};
     final current = _isAllSelected
-        ? profiles.map((p) => p.id).toSet()
-        : selectedRecipientIds.toSet();
+        ? Set<String>.from(validIds)
+        : selectedRecipientIds.where(validIds.contains).toSet();
     if (checked == true) {
       current.add(profileId);
     } else {
@@ -51,6 +53,22 @@ class RecipientSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (profiles.length == 1) {
+      final only = profiles.first;
+      return Card(
+        margin: EdgeInsets.zero,
+        child: ListTile(
+          key: ValueKey('recipient-kid-${only.id}'),
+          leading: CircleAvatar(child: Text(only.avatar)),
+          title: Text(
+            'For ${only.name}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text('Age ${only.ageInYears()}'),
+        ),
+      );
+    }
+
     return Card(
       margin: EdgeInsets.zero,
       child: Column(
@@ -64,7 +82,11 @@ class RecipientSelector extends StatelessWidget {
               'All Kids',
               style: TextStyle(fontWeight: FontWeight.w800),
             ),
-            subtitle: const Text('Show in every child’s feed'),
+            subtitle: Text(
+              profiles.isEmpty
+                  ? 'Show for every profile'
+                  : 'Show for ${ChildNameFormatter.joinAnd(profiles)}',
+            ),
             secondary: const CircleAvatar(
               backgroundColor: StorybookColors.paperCoralTint,
               child: Text('👨‍👩‍👧‍👦'),

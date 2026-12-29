@@ -384,29 +384,46 @@ class OneOffTransitionTimer {
     required this.category,
     required this.targetAt,
     required this.createdAt,
-    this.profileId,
+    String? profileId,
+    List<String> profileIds = const <String>[],
     this.active = true,
     this.source = 'local',
-  });
+  })  : _legacyProfileId = profileId,
+        // ignore: prefer_initializing_formals
+        _profileIds = profileIds;
 
   final String id;
   final TransitionCategory category;
   final DateTime targetAt;
   final DateTime createdAt;
-  final String? profileId;
+  final String? _legacyProfileId;
+  final List<String> _profileIds;
   final bool active;
 
   /// `'local'` or `'family_cloud'`.
   final String source;
 
+  /// Target child profile IDs. Empty means all children on the device.
+  List<String> get profileIds {
+    if (_profileIds.isNotEmpty) return _profileIds;
+    final legacy = _legacyProfileId?.trim();
+    if (legacy != null && legacy.isNotEmpty) return [legacy];
+    return const <String>[];
+  }
+
+  /// Single target profile ID when targeted to exactly one child; null when
+  /// targeting all kids or multiple children.
+  String? get profileId {
+    final ids = profileIds;
+    return ids.length == 1 ? ids.first : null;
+  }
+
   bool appliesToProfile(String? activeProfileId) {
-    if (profileId == null ||
-        profileId!.isEmpty ||
-        activeProfileId == null ||
-        activeProfileId.isEmpty) {
+    final ids = profileIds;
+    if (ids.isEmpty || activeProfileId == null || activeProfileId.isEmpty) {
       return true;
     }
-    return profileId == activeProfileId;
+    return ids.contains(activeProfileId);
   }
 
   OneOffTransitionTimer copyWith({
@@ -415,30 +432,50 @@ class OneOffTransitionTimer {
     DateTime? targetAt,
     DateTime? createdAt,
     String? profileId,
+    List<String>? profileIds,
     bool clearProfileId = false,
     bool? active,
     String? source,
   }) {
+    final List<String> nextIds;
+    if (clearProfileId) {
+      nextIds = const <String>[];
+    } else if (profileIds != null) {
+      nextIds = profileIds
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList();
+    } else if (profileId != null) {
+      final clean = profileId.trim();
+      nextIds = clean.isEmpty ? const <String>[] : <String>[clean];
+    } else {
+      nextIds = this.profileIds;
+    }
     return OneOffTransitionTimer(
       id: id ?? this.id,
       category: category ?? this.category,
       targetAt: targetAt ?? this.targetAt,
       createdAt: createdAt ?? this.createdAt,
-      profileId: clearProfileId ? null : (profileId ?? this.profileId),
+      profileIds: nextIds,
       active: active ?? this.active,
       source: source ?? this.source,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'category': category.wireName,
-        'targetAt': targetAt.toUtc().toIso8601String(),
-        'createdAt': createdAt.toUtc().toIso8601String(),
-        if (profileId != null && profileId!.isNotEmpty) 'profileId': profileId,
-        'active': active,
-        'source': source,
-      };
+  Map<String, dynamic> toJson() {
+    final ids = profileIds;
+    return {
+      'id': id,
+      'category': category.wireName,
+      'targetAt': targetAt.toUtc().toIso8601String(),
+      'createdAt': createdAt.toUtc().toIso8601String(),
+      if (ids.length == 1) 'profileId': ids.first,
+      if (ids.isNotEmpty) 'profileIds': ids,
+      'active': active,
+      'source': source,
+    };
+  }
 
   static OneOffTransitionTimer? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -450,14 +487,24 @@ class OneOffTransitionTimer {
     final category = TransitionCategory.parse(raw['category']) ??
         TransitionCategory.generalBreak;
     final rawSource = (raw['source'] ?? 'local').toString();
-    final rawProfileId = raw['profileId']?.toString().trim();
+    final rawProfileIds = (raw['profileIds'] as List?) ?? const [];
+    var parsedIds = rawProfileIds
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    if (parsedIds.isEmpty) {
+      final rawProfileId = raw['profileId']?.toString().trim();
+      if (rawProfileId != null && rawProfileId.isNotEmpty) {
+        parsedIds = [rawProfileId];
+      }
+    }
     return OneOffTransitionTimer(
       id: id,
       category: category,
       targetAt: targetAt.toUtc(),
       createdAt: createdAt.toUtc(),
-      profileId:
-          (rawProfileId == null || rawProfileId.isEmpty) ? null : rawProfileId,
+      profileIds: parsedIds,
       active: (raw['active'] as bool?) ?? true,
       source: rawSource == 'family_cloud' ? 'family_cloud' : 'local',
     );
@@ -469,56 +516,313 @@ class OneOffTransitionTimer {
 class TransitionTimerConfig {
   const TransitionTimerConfig({
     this.recurringSchedules = const <RecurringTransitionSchedule>[],
-    this.oneOffTimer,
+    OneOffTransitionTimer? oneOffTimer,
+    List<OneOffTransitionTimer> oneOffTimers = const <OneOffTransitionTimer>[],
     this.windDownWindowSec = defaultWindDownWindowSec,
-    this.unlockedScheduleKey,
+    String? unlockedScheduleKey,
+    List<String> unlockedScheduleKeys = const <String>[],
     this.updatedAt,
-  });
+  })  : _singleOneOffTimer = oneOffTimer,
+        // ignore: prefer_initializing_formals
+        _oneOffTimers = oneOffTimers,
+        _singleUnlockedScheduleKey = unlockedScheduleKey,
+        // ignore: prefer_initializing_formals
+        _unlockedScheduleKeys = unlockedScheduleKeys;
 
   static const int defaultWindDownWindowSec = 120;
+  static const int maxUnlockedOccurrenceKeys = 30;
 
   final List<RecurringTransitionSchedule> recurringSchedules;
-  final OneOffTransitionTimer? oneOffTimer;
+  final OneOffTransitionTimer? _singleOneOffTimer;
+  final List<OneOffTransitionTimer> _oneOffTimers;
   final int windDownWindowSec;
 
-  /// Occurrence key of a recurring schedule or quiet-until-morning window that
+  /// Occurrence keys of recurring schedules or quiet-until-morning windows that
   /// a grown-up already unlocked early via the Parent Gate.
-  final String? unlockedScheduleKey;
+  final String? _singleUnlockedScheduleKey;
+  final List<String> _unlockedScheduleKeys;
   final DateTime? updatedAt;
 
+  /// All configured one-off timers (deduplicated by `id`), combining the
+  /// multi-timer list and backward-compatible single `oneOffTimer` slot.
+  List<OneOffTransitionTimer> get allOneOffTimers {
+    if (_oneOffTimers.isEmpty && _singleOneOffTimer == null) {
+      return const <OneOffTransitionTimer>[];
+    }
+    final byId = <String, OneOffTransitionTimer>{};
+    for (final timer in _oneOffTimers) {
+      byId[timer.id] = timer;
+    }
+    final single = _singleOneOffTimer;
+    if (single != null) {
+      byId.putIfAbsent(single.id, () => single);
+    }
+    final list = byId.values.toList()
+      ..sort((a, b) {
+        final byTarget = a.targetAt.compareTo(b.targetAt);
+        if (byTarget != 0) return byTarget;
+        return a.id.compareTo(b.id);
+      });
+    return list;
+  }
+
+  /// Backward-compatible single accessor returning the earliest active one-off
+  /// timer (or the first timer if none are active).
+  OneOffTransitionTimer? get oneOffTimer {
+    final all = allOneOffTimers;
+    if (all.isEmpty) return null;
+    for (final timer in all) {
+      if (timer.active) return timer;
+    }
+    return all.first;
+  }
+
+  Set<String> get allUnlockedScheduleKeys {
+    final keys = <String>{
+      for (final k in _unlockedScheduleKeys)
+        if (k.trim().isNotEmpty) k.trim(),
+    };
+    final single = _singleUnlockedScheduleKey?.trim();
+    if (single != null && single.isNotEmpty) {
+      keys.add(single);
+    }
+    return keys;
+  }
+
+  String? get unlockedScheduleKey {
+    final single = _singleUnlockedScheduleKey?.trim();
+    if (single != null && single.isNotEmpty) return single;
+    return _unlockedScheduleKeys.isNotEmpty ? _unlockedScheduleKeys.last : null;
+  }
+
+  bool isOccurrenceUnlocked(String key) => allUnlockedScheduleKeys.contains(key);
+
   bool get hasAnyActiveTimer =>
-      (oneOffTimer?.active ?? false) ||
+      allOneOffTimers.any((t) => t.active) ||
       recurringSchedules.any((s) => s.enabled);
 
-  TransitionTimerConfig copyWith({
-    List<RecurringTransitionSchedule>? recurringSchedules,
-    OneOffTransitionTimer? oneOffTimer,
-    bool clearOneOffTimer = false,
-    int? windDownWindowSec,
-    String? unlockedScheduleKey,
-    bool clearUnlockedScheduleKey = false,
+  /// Adds (or replaces by `id`) a one-off timer while keeping overlapping
+  /// timers for other children or times active.
+  TransitionTimerConfig addOneOffTimer(
+    OneOffTransitionTimer timer, {
     DateTime? updatedAt,
   }) {
+    final next = [
+      for (final existing in allOneOffTimers)
+        if (existing.id != timer.id) existing,
+      timer,
+    ];
     return TransitionTimerConfig(
-      recurringSchedules: recurringSchedules ?? this.recurringSchedules,
-      oneOffTimer: clearOneOffTimer ? null : (oneOffTimer ?? this.oneOffTimer),
-      windDownWindowSec: windDownWindowSec ?? this.windDownWindowSec,
-      unlockedScheduleKey: clearUnlockedScheduleKey
-          ? null
-          : (unlockedScheduleKey ?? this.unlockedScheduleKey),
+      recurringSchedules: recurringSchedules,
+      oneOffTimers: next,
+      windDownWindowSec: windDownWindowSec,
+      unlockedScheduleKey: unlockedScheduleKey,
+      unlockedScheduleKeys: _unlockedScheduleKeys,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'recurringSchedules':
-            recurringSchedules.map((s) => s.toJson()).toList(),
-        if (oneOffTimer != null) 'oneOffTimer': oneOffTimer!.toJson(),
-        'windDownWindowSec': windDownWindowSec,
-        if (unlockedScheduleKey != null && unlockedScheduleKey!.isNotEmpty)
-          'unlockedScheduleKey': unlockedScheduleKey,
-        if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
-      };
+  /// Removes only the one-off timer identified by [id].
+  TransitionTimerConfig removeOneOffTimer(
+    String id, {
+    DateTime? updatedAt,
+  }) {
+    final next = [
+      for (final existing in allOneOffTimers)
+        if (existing.id != id) existing,
+    ];
+    return TransitionTimerConfig(
+      recurringSchedules: recurringSchedules,
+      oneOffTimers: next,
+      windDownWindowSec: windDownWindowSec,
+      unlockedScheduleKey: unlockedScheduleKey,
+      unlockedScheduleKeys: _unlockedScheduleKeys,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  /// Records an occurrence key as unlocked early via Parent Gate, keeping up
+  /// to [maxUnlockedOccurrenceKeys] recent keys.
+  TransitionTimerConfig withUnlockedOccurrence(
+    String key, {
+    DateTime? updatedAt,
+  }) {
+    final clean = key.trim();
+    if (clean.isEmpty) {
+      return copyWith(updatedAt: updatedAt ?? this.updatedAt);
+    }
+    final nextKeys = [
+      for (final existing in allUnlockedScheduleKeys)
+        if (existing != clean) existing,
+      clean,
+    ];
+    final trimmed = nextKeys.length > maxUnlockedOccurrenceKeys
+        ? nextKeys.sublist(nextKeys.length - maxUnlockedOccurrenceKeys)
+        : nextKeys;
+    return TransitionTimerConfig(
+      recurringSchedules: recurringSchedules,
+      oneOffTimers: allOneOffTimers,
+      windDownWindowSec: windDownWindowSec,
+      unlockedScheduleKey: clean,
+      unlockedScheduleKeys: trimmed,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  /// Prunes stale profile IDs from recurring schedules and one-off timers.
+  ///
+  /// - When [validProfileIds] is empty (0 profiles), resets targeting to empty
+  ///   (generic fallback).
+  /// - Otherwise, removes stale IDs; timers that targeted only deleted
+  ///   profile(s) are dropped so they do not leak onto remaining siblings.
+  TransitionTimerConfig pruneStaleProfileIds(
+    Iterable<String> validProfileIds, {
+    DateTime? updatedAt,
+  }) {
+    final validSet = {
+      for (final id in validProfileIds)
+        if (id.trim().isNotEmpty) id.trim(),
+    };
+
+    var changed = false;
+    final nextSchedules = <RecurringTransitionSchedule>[];
+    for (final schedule in recurringSchedules) {
+      if (schedule.profileIds.isEmpty) {
+        nextSchedules.add(schedule);
+        continue;
+      }
+      if (validSet.isEmpty) {
+        changed = true;
+        nextSchedules.add(schedule.copyWith(profileIds: const <String>[]));
+        continue;
+      }
+      final kept = [
+        for (final id in schedule.profileIds)
+          if (validSet.contains(id)) id,
+      ];
+      if (kept.isEmpty) {
+        changed = true;
+        continue;
+      }
+      if (kept.length != schedule.profileIds.length) {
+        changed = true;
+        nextSchedules.add(schedule.copyWith(profileIds: kept));
+      } else {
+        nextSchedules.add(schedule);
+      }
+    }
+
+    final nextOneOffs = <OneOffTransitionTimer>[];
+    for (final timer in allOneOffTimers) {
+      final ids = timer.profileIds;
+      if (ids.isEmpty) {
+        nextOneOffs.add(timer);
+        continue;
+      }
+      if (validSet.isEmpty) {
+        changed = true;
+        nextOneOffs.add(timer.copyWith(profileIds: const <String>[]));
+        continue;
+      }
+      final kept = [
+        for (final id in ids)
+          if (validSet.contains(id)) id,
+      ];
+      if (kept.isEmpty) {
+        changed = true;
+        continue;
+      }
+      if (kept.length != ids.length) {
+        changed = true;
+        nextOneOffs.add(timer.copyWith(profileIds: kept));
+      } else {
+        nextOneOffs.add(timer);
+      }
+    }
+
+    if (!changed) return this;
+    return TransitionTimerConfig(
+      recurringSchedules: nextSchedules,
+      oneOffTimers: nextOneOffs,
+      windDownWindowSec: windDownWindowSec,
+      unlockedScheduleKey: unlockedScheduleKey,
+      unlockedScheduleKeys: _unlockedScheduleKeys,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  TransitionTimerConfig copyWith({
+    List<RecurringTransitionSchedule>? recurringSchedules,
+    OneOffTransitionTimer? oneOffTimer,
+    List<OneOffTransitionTimer>? oneOffTimers,
+    bool clearOneOffTimer = false,
+    int? windDownWindowSec,
+    String? unlockedScheduleKey,
+    List<String>? unlockedScheduleKeys,
+    bool clearUnlockedScheduleKey = false,
+    DateTime? updatedAt,
+  }) {
+    final OneOffTransitionTimer? nextSingle;
+    final List<OneOffTransitionTimer> nextList;
+    if (clearOneOffTimer) {
+      nextSingle = null;
+      nextList = const <OneOffTransitionTimer>[];
+    } else if (oneOffTimers != null) {
+      nextSingle = null;
+      nextList = oneOffTimers;
+    } else if (oneOffTimer != null) {
+      nextSingle = oneOffTimer;
+      nextList = const <OneOffTransitionTimer>[];
+    } else {
+      nextSingle = _singleOneOffTimer;
+      nextList = _oneOffTimers;
+    }
+
+    final String? nextUnlockedSingle;
+    final List<String> nextUnlockedList;
+    if (clearUnlockedScheduleKey) {
+      nextUnlockedSingle = null;
+      nextUnlockedList = const <String>[];
+    } else if (unlockedScheduleKeys != null) {
+      nextUnlockedSingle = unlockedScheduleKey;
+      nextUnlockedList = unlockedScheduleKeys;
+    } else if (unlockedScheduleKey != null) {
+      nextUnlockedSingle = unlockedScheduleKey;
+      nextUnlockedList = _unlockedScheduleKeys;
+    } else {
+      nextUnlockedSingle = _singleUnlockedScheduleKey;
+      nextUnlockedList = _unlockedScheduleKeys;
+    }
+
+    return TransitionTimerConfig(
+      recurringSchedules: recurringSchedules ?? this.recurringSchedules,
+      oneOffTimer: nextSingle,
+      oneOffTimers: nextList,
+      windDownWindowSec: windDownWindowSec ?? this.windDownWindowSec,
+      unlockedScheduleKey: nextUnlockedSingle,
+      unlockedScheduleKeys: nextUnlockedList,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    final allTimers = allOneOffTimers;
+    final primaryTimer = oneOffTimer;
+    final allUnlocked = allUnlockedScheduleKeys.toList();
+    final primaryUnlocked = unlockedScheduleKey;
+    return {
+      'recurringSchedules':
+          recurringSchedules.map((s) => s.toJson()).toList(),
+      if (primaryTimer != null) 'oneOffTimer': primaryTimer.toJson(),
+      if (allTimers.isNotEmpty)
+        'oneOffTimers': allTimers.map((t) => t.toJson()).toList(),
+      'windDownWindowSec': windDownWindowSec,
+      if (primaryUnlocked != null && primaryUnlocked.isNotEmpty)
+        'unlockedScheduleKey': primaryUnlocked,
+      if (allUnlocked.isNotEmpty) 'unlockedScheduleKeys': allUnlocked,
+      if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
+    };
+  }
 
   factory TransitionTimerConfig.fromJson(Object? raw) {
     if (raw is! Map) return const TransitionTimerConfig();
@@ -527,17 +831,31 @@ class TransitionTimerConfig {
         .map(RecurringTransitionSchedule.tryFromJson)
         .whereType<RecurringTransitionSchedule>()
         .toList();
+    final rawTimers = (raw['oneOffTimers'] as List?) ?? const [];
+    final timers = rawTimers
+        .map(OneOffTransitionTimer.tryFromJson)
+        .whereType<OneOffTransitionTimer>()
+        .toList();
+    final singleTimer = OneOffTransitionTimer.tryFromJson(raw['oneOffTimer']);
     final rawWindow = raw['windDownWindowSec'];
     final windowSec = (rawWindow is num && rawWindow.isFinite && rawWindow > 0)
         ? rawWindow.toInt().clamp(30, 600)
         : defaultWindDownWindowSec;
     final rawUnlock = raw['unlockedScheduleKey']?.toString().trim();
+    final rawUnlocks = (raw['unlockedScheduleKeys'] as List?) ?? const [];
+    final unlocks = rawUnlocks
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
     return TransitionTimerConfig(
       recurringSchedules: schedules,
-      oneOffTimer: OneOffTransitionTimer.tryFromJson(raw['oneOffTimer']),
+      oneOffTimer: singleTimer,
+      oneOffTimers: timers,
       windDownWindowSec: windowSec,
       unlockedScheduleKey:
           (rawUnlock == null || rawUnlock.isEmpty) ? null : rawUnlock,
+      unlockedScheduleKeys: unlocks,
       updatedAt: raw['updatedAt'] != null
           ? DateTime.tryParse(raw['updatedAt'].toString())?.toUtc()
           : null,

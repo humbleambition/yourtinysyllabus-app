@@ -951,6 +951,7 @@ class RemoteTransitionTimerPayload {
     this.schemaVersion = 1,
     required this.updatedAt,
     this.profileId,
+    this.profileIds = const <String>[],
     required this.timerConfig,
   });
 
@@ -969,15 +970,38 @@ class RemoteTransitionTimerPayload {
   final int schemaVersion;
   final DateTime updatedAt;
   final String? profileId;
+  final List<String> profileIds;
   final TransitionTimerConfig timerConfig;
 
-  Map<String, dynamic> toJson() => {
-        'schemaVersion': schemaVersion,
-        'type': payloadType,
-        'updatedAt': updatedAt.toUtc().toIso8601String(),
-        if (profileId != null && profileId!.isNotEmpty) 'profileId': profileId,
-        'timerConfig': timerConfig.toJson(),
-      };
+  List<String> get effectiveProfileIds {
+    if (profileIds.isNotEmpty) return profileIds;
+    final single = profileId?.trim();
+    if (single != null && single.isNotEmpty) return <String>[single];
+    return const <String>[];
+  }
+
+  bool appliesToProfile(String? activeProfileId) {
+    final ids = effectiveProfileIds;
+    if (ids.isEmpty || activeProfileId == null || activeProfileId.isEmpty) {
+      return true;
+    }
+    return ids.contains(activeProfileId);
+  }
+
+  Map<String, dynamic> toJson() {
+    final ids = effectiveProfileIds;
+    return {
+      'schemaVersion': schemaVersion,
+      'type': payloadType,
+      'updatedAt': updatedAt.toUtc().toIso8601String(),
+      if (ids.length == 1)
+        'profileId': ids.first
+      else if (profileId != null && profileId!.isNotEmpty)
+        'profileId': profileId,
+      if (ids.isNotEmpty) 'profileIds': ids,
+      'timerConfig': timerConfig.toJson(),
+    };
+  }
 
   static RemoteTransitionTimerPayload? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -1004,12 +1028,23 @@ class RemoteTransitionTimerPayload {
     if (rawTimerConfig is! Map) return null;
     final updatedAt = DateTime.tryParse((raw['updatedAt'] ?? '').toString());
     if (updatedAt == null) return null;
+    final rawProfileIds = (raw['profileIds'] as List?) ?? const [];
+    var parsedIds = rawProfileIds
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
     final rawProfile = raw['profileId']?.toString().trim();
+    if (parsedIds.isEmpty && rawProfile != null && rawProfile.isNotEmpty) {
+      parsedIds = [rawProfile];
+    }
     return RemoteTransitionTimerPayload(
       schemaVersion: version,
       updatedAt: updatedAt.toUtc(),
-      profileId:
-          (rawProfile == null || rawProfile.isEmpty) ? null : rawProfile,
+      profileId: parsedIds.length == 1
+          ? parsedIds.first
+          : ((rawProfile == null || rawProfile.isEmpty) ? null : rawProfile),
+      profileIds: parsedIds,
       timerConfig: TransitionTimerConfig.fromJson(rawTimerConfig),
     );
   }

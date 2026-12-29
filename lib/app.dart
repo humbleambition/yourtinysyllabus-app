@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'core/child_name_formatter.dart';
 import 'core/goodnight_timer.dart';
 import 'core/kid_idle_controller.dart';
 import 'core/orientation_manager.dart';
@@ -230,14 +231,9 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     }
 
     if (!mounted || candidates.isEmpty) return;
-    final matching = candidates.where((payload) {
-      final targetProfile = payload.profileId;
-      return targetProfile == null ||
-          targetProfile.isEmpty ||
-          activeProfileId == null ||
-          activeProfileId.isEmpty ||
-          targetProfile == activeProfileId;
-    }).toList();
+    final matching = candidates
+        .where((payload) => payload.appliesToProfile(activeProfileId))
+        .toList();
     if (matching.isEmpty) return;
     matching.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     final newest = matching.first;
@@ -257,21 +253,34 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (sync == null) {
       return 'Family Cloud is not configured on this device.';
     }
+    final oneOffs = List<OneOffTransitionTimer>.from(config.allOneOffTimers)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final latestOneOff = oneOffs.isNotEmpty ? oneOffs.first : null;
+    final targetIds = latestOneOff?.profileIds ?? const <String>[];
+    final targetProfiles = targetIds.isEmpty
+        ? _settings.profiles
+        : [
+            for (final p in _settings.profiles)
+              if (targetIds.contains(p.id)) p,
+          ];
+    final phoneOwner = ChildNameFormatter.possessive(
+      targetProfiles,
+      fallback: "your child's",
+    );
     if (!await sync.canUseNetwork()) {
-      return 'Waiting for Wi-Fi. Connect to Wi-Fi (or allow mobile data in Family Cloud), or activate the timer directly on the child\'s phone.';
+      return 'Waiting for Wi-Fi. Connect to Wi-Fi (or allow mobile data in Family Cloud), or activate the timer directly on $phoneOwner phone.';
     }
     final payload = RemoteTransitionTimerPayload(
       updatedAt: config.updatedAt ?? _now().toUtc(),
-      profileId: config.oneOffTimer?.profileId,
+      profileId: targetIds.length == 1 ? targetIds.first : null,
+      profileIds: targetIds,
       timerConfig: config,
     );
     final cfg = _settings.familyCloudConfig;
     var sent = false;
     if (!_settings.contributorMode && cfg.childFolders.isNotEmpty) {
       for (final folder in cfg.childFolders.values) {
-        if (payload.profileId != null &&
-            payload.profileId!.isNotEmpty &&
-            payload.profileId != folder.profileId) {
+        if (!payload.appliesToProfile(folder.profileId)) {
           continue;
         }
         final folderProvider = widget.familyCloudProviderFactory != null
