@@ -235,13 +235,36 @@ class LocalCardServer {
     }
   }
 
+  static const String _hideLibraryLangSwitcherStyle =
+      '<style data-yts-app-chrome="hide-lang-switcher">'
+      '.yts-langs,.yts-top .yts-langs{display:none!important;visibility:hidden!important;pointer-events:none!important;}'
+      '</style>';
+
+  /// Hides the card's Review-App language switcher when served inside the kid
+  /// app's library feed, without modifying ZIP files or their SHA-256 hashes.
+  static Uint8List injectLibraryCardChrome(Uint8List bytes) {
+    final html = utf8.decode(bytes, allowMalformed: true);
+    if (html.contains('data-yts-app-chrome="hide-lang-switcher"')) {
+      return bytes;
+    }
+    final headClose = RegExp(r'</head>', caseSensitive: false).firstMatch(html);
+    final patched = headClose != null
+        ? '${html.substring(0, headClose.start)}$_hideLibraryLangSwitcherStyle${html.substring(headClose.start)}'
+        : '$_hideLibraryLangSwitcherStyle$html';
+    return Uint8List.fromList(utf8.encode(patched));
+  }
+
   Future<void> _sendBytes(
     HttpRequest request,
     Uint8List bytes,
-    String filePath,
-  ) async {
+    String filePath, {
+    bool hideLibraryLangSwitcher = false,
+  }) async {
     final res = request.response;
-    final totalLength = bytes.length;
+    final payload = (hideLibraryLangSwitcher && _isHtmlPath(filePath))
+        ? injectLibraryCardChrome(bytes)
+        : bytes;
+    final totalLength = payload.length;
     res.headers.contentType = _contentTypeForPath(filePath);
     if (_isHtmlPath(filePath)) {
       res.headers.set('Content-Security-Policy', _cardCspPolicy);
@@ -268,7 +291,7 @@ class LocalCardServer {
         return;
       }
 
-      final slice = bytes.sublist(start, end + 1);
+      final slice = payload.sublist(start, end + 1);
       res.statusCode = HttpStatus.partialContent;
       res.headers.set('Content-Range', 'bytes $start-$end/$totalLength');
       res.headers.contentLength = slice.length;
@@ -282,7 +305,7 @@ class LocalCardServer {
     res.statusCode = HttpStatus.ok;
     res.headers.contentLength = totalLength;
     if (request.method == 'GET') {
-      res.add(bytes);
+      res.add(payload);
     }
     await res.close();
   }
@@ -323,7 +346,12 @@ class LocalCardServer {
               await res.close();
               return;
             }
-            await _sendBytes(request, zipResult.bytes!, entryPath);
+            await _sendBytes(
+              request,
+              zipResult.bytes!,
+              entryPath,
+              hideLibraryLangSwitcher: true,
+            );
             return;
           }
         }
@@ -333,7 +361,12 @@ class LocalCardServer {
         final data = await _assetBundle.load(assetKey);
         final bytes =
             data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-        await _sendBytes(request, bytes, assetKey);
+        await _sendBytes(
+          request,
+          bytes,
+          assetKey,
+          hideLibraryLangSwitcher: assetKey.startsWith(samplePrefix),
+        );
         return;
       } catch (_) {
         res.statusCode = HttpStatus.notFound;
@@ -373,7 +406,12 @@ class LocalCardServer {
       }
 
       final bytes = await file.readAsBytes();
-      await _sendBytes(request, bytes, targetPath);
+      await _sendBytes(
+        request,
+        bytes,
+        targetPath,
+        hideLibraryLangSwitcher: bucketName == 'library_bank',
+      );
       return;
     }
 

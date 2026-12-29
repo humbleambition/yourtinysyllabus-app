@@ -30,21 +30,23 @@ class ParentGateChallenge {
     final rng = random ?? Random();
     final isMultiply = rng.nextBool();
     if (isMultiply) {
-      // Two-digit multiplication (11..19 × 11..15) — adult-solvable, child-proof.
-      final a = 11 + rng.nextInt(9);
-      final b = 11 + rng.nextInt(5);
+      // Single-digit times tables (3..9 × 4..9): easy mental math for adults.
+      final a = 3 + rng.nextInt(7);
+      final b = 4 + rng.nextInt(6);
       return ParentGateChallenge(
         left: a,
         right: b,
         operation: ParentGateOp.multiply,
       );
     } else {
-      // Two-digit addition (15..49 + 14..48)
-      final a = 15 + rng.nextInt(35);
-      final b = 14 + rng.nextInt(35);
+      // No-carry two-digit addition (11..47 + 11..48, ones sum <= 9, total <= 99).
+      final tensA = 1 + rng.nextInt(4);
+      final onesA = 1 + rng.nextInt(7);
+      final tensB = 1 + rng.nextInt(4);
+      final onesB = 1 + rng.nextInt(9 - onesA);
       return ParentGateChallenge(
-        left: a,
-        right: b,
+        left: tensA * 10 + onesA,
+        right: tensB * 10 + onesB,
         operation: ParentGateOp.add,
       );
     }

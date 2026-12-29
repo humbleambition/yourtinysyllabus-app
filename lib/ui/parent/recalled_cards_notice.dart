@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/library_packs/card_recalls.dart';
+import '../theme/storybook_theme.dart';
 
 /// A strip at the top of the Parent Zone while there is a recall note no
 /// grown-up has opened yet. Parent side only; the kid feed never mentions a
@@ -22,19 +23,19 @@ class RecallNoticeBanner extends StatelessWidget {
         : '$unseenCount cards were recalled and are hidden from the feed.';
     return Material(
       key: const ValueKey('recall-notice-banner'),
-      color: const Color(0xFFFEF3C7),
+      color: StorybookColors.paperButterTint,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
         child: Row(
           children: [
             const Icon(Icons.report_gmailerrorred_rounded,
-                color: Color(0xFFB45309)),
+                color: StorybookColors.accentButterInk),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 text,
                 style: const TextStyle(
-                  color: Color(0xFF78350F),
+                  color: StorybookColors.accentButterInk,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -100,7 +101,7 @@ class _RecalledCardsDialogState extends State<_RecalledCardsDialog> {
                 'We pull a card back only for a serious safety, legal or '
                 'children\'s privacy reason. A recalled card is hidden from '
                 'your child and is not downloaded again.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+                style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
               ),
               const SizedBox(height: 12),
               if (notes.isEmpty)
@@ -126,7 +127,7 @@ class _RecalledCardsDialogState extends State<_RecalledCardsDialog> {
                   const Text(
                     'Its saved copy is set aside on this device and cannot '
                     'play.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                    style: TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
                   ),
                   Align(
                     alignment: Alignment.centerLeft,

@@ -955,6 +955,16 @@ class RemoteTransitionTimerPayload {
   });
 
   static const String fileName = 'transition_timer_state.json';
+  static const String payloadType = 'yts_transition_timer_state';
+
+  static const Set<String> _manifestCollisionKeys = {
+    'kids',
+    'cards',
+    'packs',
+    'syncedCards',
+    'recalls',
+    'manifest_version',
+  };
 
   final int schemaVersion;
   final DateTime updatedAt;
@@ -963,6 +973,7 @@ class RemoteTransitionTimerPayload {
 
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
+        'type': payloadType,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         if (profileId != null && profileId!.isNotEmpty) 'profileId': profileId,
         'timerConfig': timerConfig.toJson(),
@@ -970,17 +981,36 @@ class RemoteTransitionTimerPayload {
 
   static RemoteTransitionTimerPayload? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
+    for (final key in _manifestCollisionKeys) {
+      if (raw.containsKey(key)) return null;
+    }
+    final rawType = raw['type'];
+    if (rawType != null && rawType.toString().trim() != payloadType) {
+      return null;
+    }
+    final rawVersion = raw['schemaVersion'];
+    final int version;
+    if (rawVersion == null) {
+      version = 1;
+    } else if (rawVersion is num &&
+        rawVersion.isFinite &&
+        rawVersion.toInt() == rawVersion &&
+        rawVersion.toInt() == 1) {
+      version = 1;
+    } else {
+      return null;
+    }
+    final rawTimerConfig = raw['timerConfig'];
+    if (rawTimerConfig is! Map) return null;
     final updatedAt = DateTime.tryParse((raw['updatedAt'] ?? '').toString());
     if (updatedAt == null) return null;
-    final rawVersion = raw['schemaVersion'];
-    final version = rawVersion is num ? rawVersion.toInt() : 1;
     final rawProfile = raw['profileId']?.toString().trim();
     return RemoteTransitionTimerPayload(
       schemaVersion: version,
       updatedAt: updatedAt.toUtc(),
       profileId:
           (rawProfile == null || rawProfile.isEmpty) ? null : rawProfile,
-      timerConfig: TransitionTimerConfig.fromJson(raw['timerConfig']),
+      timerConfig: TransitionTimerConfig.fromJson(rawTimerConfig),
     );
   }
 }

@@ -110,7 +110,11 @@ List<PackCheckProblem> _checkPackRoot(String path) {
       ],
     ));
   }
-  return [...checkPacks(packs), ...checkRecallList(decoded['recalls'], packs)];
+  return [
+    ...checkIndexMetadata(Map<String, dynamic>.from(decoded)),
+    ...checkPacks(packs),
+    ...checkRecallList(decoded['recalls'], packs),
+  ];
 }
 
 /// Raw approved entries per command-line path, for the age checks.

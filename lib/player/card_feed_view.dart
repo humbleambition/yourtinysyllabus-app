@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -10,9 +12,25 @@ import 'karaoke_highlighter.dart';
 import 'voice_player.dart';
 import 'webview_card_pool.dart';
 
+/// Claims a pointer immediately for the WebView only when it starts inside an
+/// interactive canvas/drag surface (or when the card requested a swipe lock).
+class _ConditionalInteractiveGestureRecognizer extends EagerGestureRecognizer {
+  _ConditionalInteractiveGestureRecognizer({
+    required this.shouldClaimPointer,
+  });
+
+  final bool Function(PointerDownEvent event) shouldClaimPointer;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    return shouldClaimPointer(event) && super.isPointerAllowed(event);
+  }
+}
+
 /// Vertical TikTok-style swipe feed backed by a 3-slot pre-warmed WebView pool.
-/// Supports JS-to-Flutter `lock_swipe` / `unlock_swipe` gesture arbitration so
-/// in-card canvas drags never accidentally swipe the feed.
+/// Supports JS-to-Flutter `lock_swipe` / `unlock_swipe` gesture arbitration and
+/// synchronous pointer-region locking so in-card canvas drags never accidentally
+/// swipe the feed.
 class CardFeedView extends StatefulWidget {
   const CardFeedView({
     super.key,
@@ -54,11 +72,15 @@ class CardFeedController {
 }
 
 class _CardFeedViewState extends State<CardFeedView> {
+  final GlobalKey _feedBoxKey = GlobalKey();
   late final PageController _pageController;
   WebViewCardPool? _pool;
   StreamSubscription<KaraokeHighlightEvent>? _karaokeSub;
   int _currentIndex = 0;
-  bool _swipeLocked = false;
+  bool _bridgeSwipeLocked = false;
+  bool _pointerSwipeLocked = false;
+
+  bool get _effectiveSwipeLocked => _bridgeSwipeLocked || _pointerSwipeLocked;
 
   @override
   void initState() {
@@ -100,7 +122,8 @@ class _CardFeedViewState extends State<CardFeedView> {
       final safeIndex = _currentIndex.clamp(0, widget.items.length - 1);
       final newItem = widget.items[safeIndex];
       if (oldItem?.cacheKey != newItem.cacheKey) {
-        _swipeLocked = false;
+        _bridgeSwipeLocked = false;
+        _pointerSwipeLocked = false;
       }
       if (safeIndex != _currentIndex && _pageController.hasClients) {
         _pageController.jumpToPage(safeIndex);
@@ -143,10 +166,41 @@ class _CardFeedViewState extends State<CardFeedView> {
     }
     setState(() {
       _currentIndex = 0;
-      _swipeLocked = false;
+      _bridgeSwipeLocked = false;
+      _pointerSwipeLocked = false;
     });
     if (widget.items.isNotEmpty) {
       unawaited(_pool?.syncWindow(0, widget.items));
+    }
+  }
+
+  bool _shouldClaimPointerAt(int pageIndex, Offset globalPosition) {
+    if (pageIndex < 0 || pageIndex >= widget.items.length) return false;
+    final item = widget.items[pageIndex];
+    final box = _feedBoxKey.currentContext?.findRenderObject() as RenderBox?;
+    final size = box?.size ?? Size.zero;
+    final local = box != null ? box.globalToLocal(globalPosition) : Offset.zero;
+    return InteractiveDragGuard.shouldLockFeedScrollForPointer(
+      hasInteractiveDragSurface: item.hasInteractiveDragSurface,
+      bridgeSwipeLocked: _bridgeSwipeLocked,
+      localPosition: local,
+      viewportSize: size,
+    );
+  }
+
+  void _onFeedPointerDown(PointerDownEvent event) {
+    if (_shouldClaimPointerAt(_currentIndex, event.position)) {
+      if (!_pointerSwipeLocked) {
+        setState(() => _pointerSwipeLocked = true);
+      }
+    } else if (_pointerSwipeLocked) {
+      setState(() => _pointerSwipeLocked = false);
+    }
+  }
+
+  void _onFeedPointerEnd(PointerEvent _) {
+    if (_pointerSwipeLocked) {
+      setState(() => _pointerSwipeLocked = false);
     }
   }
 
@@ -159,14 +213,14 @@ class _CardFeedViewState extends State<CardFeedView> {
     switch (message.type) {
       case CardBridgeEventType.lockSwipe:
         widget.onUserActivity?.call();
-        if (!_swipeLocked) {
-          setState(() => _swipeLocked = true);
+        if (!_bridgeSwipeLocked) {
+          setState(() => _bridgeSwipeLocked = true);
         }
         break;
       case CardBridgeEventType.unlockSwipe:
         widget.onUserActivity?.call();
-        if (_swipeLocked) {
-          setState(() => _swipeLocked = false);
+        if (_bridgeSwipeLocked) {
+          setState(() => _bridgeSwipeLocked = false);
         }
         break;
       case CardBridgeEventType.playVoice:
@@ -208,7 +262,8 @@ class _CardFeedViewState extends State<CardFeedView> {
     unawaited(widget.voicePlayer.stop());
     setState(() {
       _currentIndex = index;
-      _swipeLocked = false; // Always unlock swipe on page transition safety net
+      _bridgeSwipeLocked = false;
+      _pointerSwipeLocked = false; // Always unlock swipe on page transition
     });
     if (index >= 0 && index < widget.items.length) {
       widget.onCardViewed?.call(widget.items[index], index);
@@ -233,37 +288,52 @@ class _CardFeedViewState extends State<CardFeedView> {
       );
     }
 
-    return PageView.builder(
-      controller: _pageController,
-      scrollDirection: Axis.vertical,
-      physics: _swipeLocked
-          ? const NeverScrollableScrollPhysics()
-          : const PageScrollPhysics(),
-      itemCount: widget.items.length,
-      onPageChanged: _onPageChanged,
-      itemBuilder: (context, index) {
-        final item = widget.items[index];
-        if (item.isBuiltInTransitionFallback) {
-          return BuiltInTransitionCard(
-            category:
-                item.transitionCategory ?? TransitionCategory.generalBreak,
-            role: item.transitionRole ?? TransitionCardRole.windDown,
-            stepIndex: item.transitionStepIndex,
-            languageCode: item.languageCode,
-            childName: widget.childName,
+    return Listener(
+      key: _feedBoxKey,
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onFeedPointerDown,
+      onPointerUp: _onFeedPointerEnd,
+      onPointerCancel: _onFeedPointerEnd,
+      child: PageView.builder(
+        controller: _pageController,
+        scrollDirection: Axis.vertical,
+        physics: _effectiveSwipeLocked
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
+        itemCount: widget.items.length,
+        onPageChanged: _onPageChanged,
+        itemBuilder: (context, index) {
+          final item = widget.items[index];
+          if (item.isBuiltInTransitionFallback) {
+            return BuiltInTransitionCard(
+              category:
+                  item.transitionCategory ?? TransitionCategory.generalBreak,
+              role: item.transitionRole ?? TransitionCardRole.windDown,
+              stepIndex: item.transitionStepIndex,
+              languageCode: item.languageCode,
+              childName: widget.childName,
+            );
+          }
+          final pool = _pool;
+          if (pool == null) {
+            // Headless test fallback when no WebView platform implementation is registered.
+            return _HeadlessCardFallback(item: item);
+          }
+          final controller = pool.controllerForPage(index);
+          return WebViewWidget(
+            key: ValueKey('webview-slot-${index % pool.slotCount}-page-$index'),
+            controller: controller,
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<_ConditionalInteractiveGestureRecognizer>(
+                () => _ConditionalInteractiveGestureRecognizer(
+                  shouldClaimPointer: (event) =>
+                      _shouldClaimPointerAt(index, event.position),
+                ),
+              ),
+            },
           );
-        }
-        final pool = _pool;
-        if (pool == null) {
-          // Headless test fallback when no WebView platform implementation is registered.
-          return _HeadlessCardFallback(item: item);
-        }
-        final controller = pool.controllerForPage(index);
-        return WebViewWidget(
-          key: ValueKey('webview-slot-${index % pool.slotCount}-page-$index'),
-          controller: controller,
-        );
-      },
+        },
+      ),
     );
   }
 }

@@ -9,6 +9,7 @@ import 'photo_studio_screen.dart';
 import 'quick_save_sheet.dart';
 import 'recipient_selector.dart';
 import 'video_studio_screen.dart';
+import '../theme/storybook_theme.dart';
 
 /// Parent Studio ("Made by You") Hub inside Parent Zone.
 /// Shows the "+ Add Photo / Video" CTA, pending parent reviews, and a grid of
@@ -106,9 +107,9 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
               ListTile(
                 key: const ValueKey('pick-photo-gallery'),
                 leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFE0E7FF),
+                  backgroundColor: StorybookColors.paperCoralTint,
                   child: Icon(Icons.photo_library_rounded,
-                      color: Color(0xFF4F46E5)),
+                      color: StorybookColors.accentCoralBtn),
                 ),
                 title: const Text('Photo from Library'),
                 subtitle: const Text('Quick Save or open Photo Studio'),
@@ -435,7 +436,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                   Icon(
                     Icons.auto_awesome_rounded,
                     size: 48,
-                    color: Color(0xFF4F46E5),
+                    color: StorybookColors.accentCoralBtn,
                   ),
                   SizedBox(height: 12),
                   Text(
@@ -446,7 +447,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                   Text(
                     'Turn a favorite photo or short video into an interactive card with voice hotspots, stickers, peekaboo clouds, or music — saved 100% locally.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF475569)),
+                    style: TextStyle(color: StorybookColors.inkSecondary),
                   ),
                 ],
               ),
@@ -533,7 +534,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                                   vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF475569),
+                                  color: StorybookColors.inkSecondary,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: const Text(
@@ -557,7 +558,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                                   vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF4F46E5),
+                                  color: StorybookColors.accentCoralBtn,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
@@ -593,7 +594,7 @@ class _ParentStudioTabState extends State<ParentStudioTab> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
-                              color: Color(0xFF4F46E5),
+                              color: StorybookColors.accentCoralBtn,
                               fontWeight: FontWeight.w600,
                             ),
                           ),

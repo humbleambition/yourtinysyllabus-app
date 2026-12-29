@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/kid_profile.dart';
+import '../theme/storybook_theme.dart';
 
 /// Parent Zone Tab 2: Recently Seen (last 30 cards) with one-tap Hide or
 /// Hide in this language, plus Hidden Cards list with Undo.
@@ -33,7 +34,7 @@ class RecentlySeenTab extends StatelessWidget {
               padding: EdgeInsets.all(20),
               child: Text(
                 'No cards viewed yet. Swipe through the feed and they will appear here.',
-                style: TextStyle(color: Color(0xFF475569)),
+                style: TextStyle(color: StorybookColors.inkSecondary),
               ),
             ),
           )
@@ -96,7 +97,7 @@ class RecentlySeenTab extends StatelessWidget {
               padding: EdgeInsets.all(16),
               child: Text(
                 'No hidden cards for this child.',
-                style: TextStyle(color: Color(0xFF475569)),
+                style: TextStyle(color: StorybookColors.inkSecondary),
               ),
             ),
           )

@@ -7,6 +7,17 @@ import 'family_cloud_models.dart';
 /// Works identically on iOS and Android with zero company servers and zero
 /// unapproved third-party OAuth SDKs.
 abstract class FamilyCloudProvider {
+  /// Reserved non-card control/metadata filenames inside a Family Cloud folder
+  /// so future sync manifests never collide with `.ytscard` bundles or remote
+  /// transition timer state.
+  static const Set<String> reservedControlFileNames = {
+    'family_roster.json',
+    RemoteTransitionTimerPayload.fileName,
+    'family_sync_state.json',
+    'family_manifest.json',
+    'sync_manifest.json',
+  };
+
   /// Verifies that the configured family cloud folder is reachable and
   /// writable/readable.
   Future<bool> testConnection();

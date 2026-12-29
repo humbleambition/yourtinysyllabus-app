@@ -9,6 +9,7 @@ import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
 import '../../services/family_cloud/google_drive_oauth_service.dart';
 import '../../services/family_cloud/webdav_family_cloud_provider.dart';
+import '../theme/storybook_theme.dart';
 
 /// Parent Zone screen for linking a private family cloud drive (Google Drive
 /// via standard OAuth 2.0 PKCE, iCloud Drive, OneDrive, or private WebDAV),
@@ -707,14 +708,14 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         children: [
           if (!hasFamilyPro)
             Card(
-              color: const Color(0xFFEEF2FF),
+              color: StorybookColors.paperSageTint,
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
                     const Icon(
                       Icons.workspace_premium_rounded,
-                      color: Color(0xFF4F46E5),
+                      color: StorybookColors.accentSage,
                       size: 32,
                     ),
                     const SizedBox(width: 12),
@@ -1005,7 +1006,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
           const SizedBox(height: 4),
           const Text(
             'Each child gets a dedicated invite-only folder (e.g. YourTinySyllabus - Leo). Share by collaborator email or send a fallback invite link — never public-write links.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
           ),
           const SizedBox(height: 8),
           if (profiles.isEmpty)
@@ -1051,7 +1052,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                                       : 'Suggested folder: $defaultFolderName',
                                   style: const TextStyle(
                                     fontSize: 12,
-                                    color: Color(0xFF475569),
+                                    color: StorybookColors.inkSecondary,
                                   ),
                                 ),
                               ],
@@ -1357,7 +1358,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
+        color: StorybookColors.paperLinen,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
@@ -1372,7 +1373,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                     : Icons.account_circle_outlined,
                 color: _isGoogleConnected
                     ? const Color(0xFF15803D)
-                    : const Color(0xFF4F46E5),
+                    : StorybookColors.accentCoralBtn,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1396,7 +1397,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                         key: const ValueKey('google-root-folder-text'),
                         style: const TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF475569),
+                          color: StorybookColors.inkSecondary,
                         ),
                       ),
                   ],
@@ -1410,7 +1411,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
             key: const ValueKey('google-oauth-scope-notes'),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFFEEF2FF),
+              color: StorybookColors.paperSageTint,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Column(
@@ -1526,7 +1527,7 @@ class _ShareChildByEmailDialogState extends State<_ShareChildByEmailDialog> {
           children: [
             Text(
               'Grants invite-only collaborator access on "${widget.folderName}" (${widget.providerName}). Never creates public-write links.',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+              style: const TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -1634,7 +1635,7 @@ class _LinkChildFolderDialogState extends State<_LinkChildFolderDialog> {
           children: [
             Text(
               'Create or select a dedicated folder named "${widget.defaultName}" shared ONLY with invited family collaborators (never public-write).',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+              style: const TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
             ),
             const SizedBox(height: 12),
             TextField(

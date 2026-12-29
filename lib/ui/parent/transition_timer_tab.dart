@@ -6,6 +6,7 @@ import '../../core/transition_copy.dart';
 import '../../core/transition_timer_engine.dart';
 import '../../models/app_settings.dart';
 import '../../models/transition_timer_models.dart';
+import '../theme/storybook_theme.dart';
 
 /// Unified default landing tab inside Parent Zone across all devices.
 ///
@@ -312,18 +313,18 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
     if (status.phase == TransitionPhase.inactive) {
       subtitle =
           'Set a one-off hand-back timer or a daily schedule. The final 2 minutes automatically wind down gently.';
-      bg = const Color(0xFFF8FAFC);
+      bg = StorybookColors.paperLinen;
     } else if (status.isQuietUntilMorning && status.quietUntilTime != null) {
       subtitle =
           'Quiet until ${status.quietUntilTime!.format12h()} (still unlockable early via Parent Gate).';
-      bg = const Color(0xFFE0E7FF);
+      bg = StorybookColors.paperCoralTint;
     } else if (status.isCutoff) {
       subtitle = 'Waiting on the calm end screen for your grown-up to continue.';
-      bg = const Color(0xFFFEF3C7);
+      bg = StorybookColors.paperButterTint;
     } else if (status.phase == TransitionPhase.windDown) {
       subtitle =
           'Wind-down active · ${_formatRemaining(status.remainingSec ?? 0)} remaining before hand-back.';
-      bg = const Color(0xFFFEF3C7);
+      bg = StorybookColors.paperButterTint;
     } else {
       final targetClock = status.targetAt != null
           ? DailyClockTime(
@@ -333,7 +334,7 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
           : '';
       subtitle =
           'Target $targetClock · ${_formatRemaining(status.remainingSec ?? 0)} left (reserves 2 min wind-down).';
-      bg = const Color(0xFFEEF2FF);
+      bg = StorybookColors.paperSageTint;
     }
 
     return Card(
@@ -361,7 +362,7 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
                     subtitle,
                     style: const TextStyle(
                       fontSize: 13,
-                      color: Color(0xFF334155),
+                      color: StorybookColors.inkSecondary,
                     ),
                   ),
                 ],
@@ -399,7 +400,7 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
             const SizedBox(height: 4),
             const Text(
               'Uses clock time and reserves ~2 minutes to wind down gently before handing back to your grown-up.',
-              style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -503,16 +504,16 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
+                color: StorybookColors.paperButterTint,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFF59E0B)),
+                border: Border.all(color: StorybookColors.accentButtercup),
               ),
               child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
                     Icons.wifi_rounded,
-                    color: Color(0xFFB45309),
+                    color: StorybookColors.accentButterInk,
                     size: 20,
                   ),
                   SizedBox(width: 10),
@@ -521,7 +522,7 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
                       'Requires Wi-Fi (or shared data) on both phones and takes about 1 minute to activate. If your child\'s phone is not connected, activate the timer directly on the child\'s phone.',
                       style: TextStyle(
                         fontSize: 12.5,
-                        color: Color(0xFF92400E),
+                        color: StorybookColors.accentButterInk,
                         height: 1.4,
                         fontWeight: FontWeight.w600,
                       ),
@@ -538,8 +539,8 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
                 style: TextStyle(
                   fontSize: 12.5,
                   color: _remoteFeedbackIsError
-                      ? const Color(0xFFDC2626)
-                      : const Color(0xFF15803D),
+                      ? StorybookColors.danger
+                      : StorybookColors.accentSage,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -608,7 +609,7 @@ class _TransitionTimerTabState extends State<TransitionTimerTab> {
                 padding: EdgeInsets.symmetric(vertical: 8),
                 child: Text(
                   'No daily schedules yet. Add a bedtime, mealtime, time-to-go, homework, or break schedule.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                  style: TextStyle(fontSize: 13, color: StorybookColors.inkMuted),
                 ),
               )
             else

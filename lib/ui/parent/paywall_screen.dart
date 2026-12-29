@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/billing/entitlement_models.dart';
 import '../../services/billing/entitlement_service.dart';
 import '../gate/parent_gate_guard.dart';
+import '../theme/storybook_theme.dart';
 
 /// Locked 2-Tier Paywall screen (Core vs. Family Pro), a Parent Zone screen:
 /// it is reached only from inside the Parent Zone, never from the Kids Zone.
@@ -331,7 +332,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
             child: const Text(
               'Remote grandparents and family contributors never need a subscription — Contributor Mode is always free.\n\n'
               'Subscriptions renew automatically unless canceled at least 24 hours before the end of the current period in your Apple App Store or Google Play account settings. Zero ads, zero third-party tracking, and 100% COPPA compliant.',
-              style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
             ),
           ),
         ],
@@ -379,7 +380,7 @@ class _TierCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
           color: highlighted
-              ? const Color(0xFF4F46E5)
+              ? StorybookColors.accentCoralBtn
               : const Color(0xFFE2E8F0),
           width: highlighted ? 2.5 : 1,
         ),
@@ -406,7 +407,7 @@ class _TierCard extends StatelessWidget {
                         subtitle,
                         style: const TextStyle(
                           fontSize: 13,
-                          color: Color(0xFF475569),
+                          color: StorybookColors.inkSecondary,
                         ),
                       ),
                     ],
@@ -420,8 +421,8 @@ class _TierCard extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: highlighted
-                          ? const Color(0xFF4F46E5)
-                          : const Color(0xFFE0E7FF),
+                          ? StorybookColors.accentCoralBtn
+                          : StorybookColors.paperCoralTint,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -447,7 +448,7 @@ class _TierCard extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
+                    color: StorybookColors.inkPrimary,
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -496,7 +497,7 @@ class _TierCard extends StatelessWidget {
               key: buttonKey,
               onPressed: (busy || isCurrent) ? null : onSelect,
               style: FilledButton.styleFrom(
-                backgroundColor: highlighted ? const Color(0xFF4F46E5) : null,
+                backgroundColor: highlighted ? StorybookColors.accentCoralBtn : null,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: Text(

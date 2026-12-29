@@ -50,6 +50,7 @@ import 'ui/parent/parent_zone_screen.dart';
 import 'ui/shell/kid_viewport_shell.dart';
 import 'ui/shell/sleepy_idle_overlay.dart';
 import 'ui/shell/topic_picker_view.dart';
+import 'ui/theme/storybook_theme.dart';
 import 'ui/studio/contributor_studio_screen.dart';
 import 'ui/studio/join_contributor_screen.dart';
 import 'ui/studio/share_intake_screen.dart';
@@ -186,19 +187,66 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   }
 
   Future<void> _pollRemoteTimerState() async {
+    _rebuildFamilySyncService();
     final sync = _familySyncService;
     if (sync == null) return;
     if (!await sync.canUseNetwork()) return;
-    try {
-      final remote = await sync.fetchTimerState();
-      if (remote == null || !mounted) return;
-      final localUpdated = _settings.transitionTimerConfig.updatedAt;
-      if (localUpdated == null || remote.updatedAt.isAfter(localUpdated)) {
-        _updateSettings(
-          _settings.copyWith(transitionTimerConfig: remote.timerConfig),
-        );
+
+    final cfg = _settings.familyCloudConfig;
+    final activeProfileId = _settings.activeProfile?.id;
+    final candidates = <RemoteTransitionTimerPayload>[];
+
+    if (!_settings.contributorMode && cfg.childFolders.isNotEmpty) {
+      final foldersToPoll = cfg.childFolders.values.where(
+        (folder) =>
+            activeProfileId == null ||
+            activeProfileId.isEmpty ||
+            folder.profileId == activeProfileId,
+      );
+      final targetFolders =
+          foldersToPoll.isNotEmpty ? foldersToPoll : cfg.childFolders.values;
+      for (final folder in targetFolders) {
+        final folderProvider = widget.familyCloudProviderFactory != null
+            ? widget.familyCloudProviderFactory!(
+                cfg.copyWith(endpointUrl: folder.folderShareUrl),
+              )
+            : FamilyCloudProviderFactory.create(cfg, childFolder: folder);
+        try {
+          if (folderProvider is TransitionTimerCloudProvider) {
+            final remote = await folderProvider.downloadTimerState();
+            if (remote != null) candidates.add(remote);
+          }
+        } catch (_) {
+          // Ignore transient single-folder poll failures.
+        } finally {
+          _disposeProvider(folderProvider);
+        }
       }
-    } catch (_) {}
+    } else {
+      try {
+        final remote = await sync.fetchTimerState();
+        if (remote != null) candidates.add(remote);
+      } catch (_) {}
+    }
+
+    if (!mounted || candidates.isEmpty) return;
+    final matching = candidates.where((payload) {
+      final targetProfile = payload.profileId;
+      return targetProfile == null ||
+          targetProfile.isEmpty ||
+          activeProfileId == null ||
+          activeProfileId.isEmpty ||
+          targetProfile == activeProfileId;
+    }).toList();
+    if (matching.isEmpty) return;
+    matching.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final newest = matching.first;
+    final localUpdated = _settings.transitionTimerConfig.updatedAt;
+    if (localUpdated == null || newest.updatedAt.isAfter(localUpdated)) {
+      _updateSettings(
+        _settings.copyWith(transitionTimerConfig: newest.timerConfig),
+      );
+    }
   }
 
   Future<String?> _publishRemoteTimerState(
@@ -298,6 +346,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         title: card.titleForLanguage(lang),
         languageCode: lang,
         topic: card.topic,
+        mechanic: card.mechanic,
+        format: card.graduationKey,
         url: url,
         estimatedDurationSec: card.estimatedDurationSec,
         transitionRole: role,
@@ -437,7 +487,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     WidgetsBinding.instance.addObserver(this);
 
     _voicePlayer = VoicePlayer();
-    _engine = PresentationEngine(sameCardCooldown: 18);
+    _engine = PresentationEngine(sameCardCooldown: 20);
     _stateStore = widget.stateStore ?? AppStateStore();
     _suggestionService = widget.suggestionService ?? SuggestionService();
     if (widget.googleOAuthService != null) {
@@ -1073,6 +1123,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       title: card.title.isEmpty ? 'Made by You' : card.title,
       languageCode: 'en',
       topic: 'parent_studio',
+      mechanic: card.peekabooEnabled ? 'wipe' : null,
       url: _cardServer.urlForLocalCard('parent_studio', card.id),
     );
     unawaited(
@@ -1160,6 +1211,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         title: p.card.titleForLanguage(p.languageCode),
         languageCode: p.languageCode,
         topic: p.card.topic,
+        mechanic: p.card.mechanic,
+        format: p.card.graduationKey,
         url: url,
         estimatedDurationSec: p.card.estimatedDurationSec,
         transitionRole: p.card.transitionRole,
@@ -1748,13 +1801,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       navigatorKey: _navigatorKey,
       title: 'Your Tiny Syllabus',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4F46E5),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
+      theme: StorybookTheme.buildTheme(),
       home: Builder(
         builder: (context) {
           _syncOrientation(context);

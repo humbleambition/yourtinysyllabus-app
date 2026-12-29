@@ -1,6 +1,151 @@
 import '../../models/learning_card.dart';
 import 'card_recalls.dart';
 
+/// Allowed topics and `family -> topic` parity table matching
+/// `yourtinysyllabus-v2/content/pack-export.json`.
+const Set<String> v2AllowedTopics = {
+  'colors',
+  'animals',
+  'numbers',
+  'motor_skills',
+  'nature',
+  'music',
+  'safety',
+};
+
+const Map<String, String> v2FamilyToTopic = {
+  'math': 'numbers',
+  'nature': 'nature',
+  'machines': 'nature',
+  'play': 'motor_skills',
+  'care': 'motor_skills',
+  'social': 'motor_skills',
+  'safety': 'safety',
+  'read-en': 'music',
+  'read-es': 'music',
+  'read-zh': 'music',
+  'transition': 'motor_skills',
+};
+
+const Set<String> v2TransitionModes = {
+  'bedtime',
+  'mealtime',
+  'time_to_go',
+  'homework',
+  'general_break',
+  'any',
+};
+
+const Set<String> v2TransitionRoles = {'wind_down', 'goodbye'};
+
+/// Checks `-v2` index-level metadata (`graduation_policy.enabled == false` and
+/// `ladder_map.card_to_rung` safety).
+List<PackCheckProblem> checkIndexMetadata(Map<String, dynamic> indexJson) {
+  final problems = <PackCheckProblem>[];
+  final grad = indexJson['graduation_policy'];
+  if (grad != null) {
+    if (grad is! Map) {
+      problems.add(const PackCheckProblem(
+          'index.json', 'graduation_policy', 'must be an object'));
+    } else if (grad['enabled'] != false) {
+      problems.add(PackCheckProblem(
+        'index.json',
+        'graduation_policy',
+        'enabled must be false until calibrated (got ${grad['enabled']})',
+      ));
+    }
+  }
+  final ladderMap = indexJson['ladder_map'];
+  if (ladderMap != null) {
+    if (ladderMap is! Map || ladderMap['card_to_rung'] is! Map) {
+      problems.add(const PackCheckProblem(
+        'index.json',
+        'ladder_map',
+        'must be an object with a card_to_rung map',
+      ));
+    } else {
+      final safeId = RegExp(r'^[A-Za-z0-9_-]+$');
+      for (final entry in (ladderMap['card_to_rung'] as Map).entries) {
+        final cid = entry.key.toString().trim();
+        final rung = entry.value.toString().trim();
+        if (!safeId.hasMatch(cid) || !safeId.hasMatch(rung)) {
+          problems.add(PackCheckProblem(
+            'index.json',
+            'ladder_map',
+            'invalid mapping "$cid" -> "$rung"',
+          ));
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+/// Checks `-v2` parity on a card: `family -> topic` mapping and transition
+/// metadata (`transition_modes`, `transition_role`, `exclude_from_normal_feed`).
+List<PackCheckProblem> checkV2PackParity(
+  String packId,
+  Map<String, dynamic> card,
+) {
+  final problems = <PackCheckProblem>[];
+  final id = (card['id'] ?? '?').toString();
+  final family = card['family']?.toString().trim();
+  final topic = card['topic']?.toString().trim();
+
+  if (family != null && family.isNotEmpty) {
+    final expectedTopic = v2FamilyToTopic[family];
+    if (expectedTopic == null) {
+      problems.add(
+          PackCheckProblem(packId, id, 'unmapped v2 family "$family"'));
+    } else if (topic != null && topic.isNotEmpty && topic != expectedTopic) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'topic "$topic" disagrees with v2 family "$family" (expected "$expectedTopic")',
+      ));
+    }
+  }
+
+  final hasModes = card['transition_modes'] != null;
+  final hasRole = card['transition_role'] != null;
+  if (hasModes || hasRole) {
+    final modes = card['transition_modes'];
+    if (modes is! List || modes.isEmpty) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'transition_modes must be a non-empty list',
+      ));
+    } else {
+      for (final m in modes) {
+        if (m is! String || !v2TransitionModes.contains(m)) {
+          problems.add(PackCheckProblem(
+            packId,
+            id,
+            'invalid transition_modes entry "$m"',
+          ));
+        }
+      }
+    }
+    final role = card['transition_role'];
+    if (role is! String || !v2TransitionRoles.contains(role)) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'invalid transition_role "$role"',
+      ));
+    }
+    if (card['exclude_from_normal_feed'] != true) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'transition card must set exclude_from_normal_feed: true',
+      ));
+    }
+  }
+  return problems;
+}
+
 /// Checks a set of exported library packs against the export rules the app
 /// relies on (`docs/vps-packs-and-family-sync.md` 1.5 and 1.5b):
 ///
@@ -88,6 +233,7 @@ List<PackCheckProblem> checkPacks(
               : 'needs rung "$need", which no pack ships',
         ));
       }
+      problems.addAll(checkV2PackParity(pack.packId, card));
     }
   }
   return problems;

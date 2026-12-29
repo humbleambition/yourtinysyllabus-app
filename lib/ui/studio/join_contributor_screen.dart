@@ -5,6 +5,7 @@ import '../../services/family_cloud/family_cloud_models.dart';
 import '../../services/family_cloud/family_cloud_provider.dart';
 import '../../services/family_cloud/google_drive_oauth_service.dart';
 import '../../services/family_cloud/webdav_family_cloud_provider.dart';
+import '../theme/storybook_theme.dart';
 
 /// Invited Member onboarding screen:
 /// 1. Sign in with Google OAuth to auto-discover invite-only child folders
@@ -414,7 +415,7 @@ class _JoinContributorScreenState extends State<JoinContributorScreen> {
           const SizedBox(height: 6),
           const Text(
             'If a parent invited your Google email, sign in to find every shared "YourTinySyllabus - <Child>" folder automatically.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
           ),
           const SizedBox(height: 10),
           Card(
@@ -426,7 +427,7 @@ class _JoinContributorScreenState extends State<JoinContributorScreen> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEEF2FF),
+                      color: StorybookColors.paperSageTint,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
@@ -543,7 +544,7 @@ class _JoinContributorScreenState extends State<JoinContributorScreen> {
           const SizedBox(height: 6),
           const Text(
             'Supports yourtinysyllabus://invite?folder=... links, invite-only iCloud Drive / OneDrive / Google Drive folder links, or WebDAV ytsfamily:// invites.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -560,7 +561,7 @@ class _JoinContributorScreenState extends State<JoinContributorScreen> {
           if (_previewFolderInvite != null) ...[
             const SizedBox(height: 12),
             Card(
-              color: const Color(0xFFEEF2FF),
+              color: StorybookColors.paperSageTint,
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -606,7 +607,7 @@ class _JoinContributorScreenState extends State<JoinContributorScreen> {
           if (_previewLegacyInvite != null) ...[
             const SizedBox(height: 12),
             Card(
-              color: const Color(0xFFEEF2FF),
+              color: StorybookColors.paperSageTint,
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(

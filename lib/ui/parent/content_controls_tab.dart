@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
@@ -9,6 +8,7 @@ import '../../services/library_packs/library_pack_source.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
 import '../gate/parent_gate_guard.dart';
+import '../theme/storybook_theme.dart';
 import 'paywall_screen.dart';
 
 /// Parent Zone Controls tab:
@@ -141,12 +141,10 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
     if (store == null) return;
     // No gate of its own: this tab only exists inside the Parent Zone
     // (A-GATE-1).
-    final exported = store.exportBackupJson(widget.settings);
-
     await showDialog<void>(
       context: context,
-      builder: (_) => _ExportImportBackupDialog(
-        exportedJson: exported,
+      builder: (_) => _LocalBackupSnapshotsDialog(
+        currentSettings: widget.settings,
         stateStore: store,
         // Where this device opens is its own choice, never the backup's.
         onRestored: (restored) => widget.onSettingsChanged(
@@ -228,7 +226,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
               padding: EdgeInsets.all(16),
               child: Text(
                 'Add a child profile in the Profiles tab to customize language rotation and topics.',
-                style: TextStyle(color: Color(0xFF475569)),
+                style: TextStyle(color: StorybookColors.inkSecondary),
               ),
             ),
           ),
@@ -280,8 +278,8 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Adjust in 1% increments. One language per card; same card cools down for 18 cards across all languages.',
-          style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          'Adjust in 1% increments. One language per card; same card cools down for 20 cards across all languages.',
+          style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
         ),
         const SizedBox(height: 12),
         Card(
@@ -441,7 +439,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(
                     Icons.timer_rounded,
-                    color: Color(0xFF4F46E5),
+                    color: StorybookColors.accentCoralBtn,
                   ),
                   title: const Text(
                     'Transition Timer',
@@ -543,7 +541,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                 const Text(
                   'Kids Zone: for a device your child uses. It opens on the cards, and everything else needs the 3-second hold and the Parent Gate.\n'
                   'Parent Zone: only for a grown-up’s own phone. It opens here; tap Kids Zone to hand it to a child, and getting back needs the hold and the Parent Gate.',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                  style: TextStyle(fontSize: 12, color: StorybookColors.inkSecondary),
                 ),
               ],
             ),
@@ -665,7 +663,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                           fontWeight: FontWeight.w700,
                           color: nearCap
                               ? const Color(0xFFDC2626)
-                              : const Color(0xFF4F46E5),
+                              : StorybookColors.accentSage,
                         ),
                       ),
                   ],
@@ -679,7 +677,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                       minHeight: 8,
                       color: nearCap
                           ? const Color(0xFFDC2626)
-                          : const Color(0xFF4F46E5),
+                          : StorybookColors.accentSage,
                     ),
                   ),
                 ],
@@ -728,7 +726,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
         ),
         const SizedBox(height: 8),
         Card(
-          color: const Color(0xFFEEF2FF),
+          color: StorybookColors.paperSageTint,
           child: Column(
             children: [
               if (widget.onOpenFamilyCloud != null)
@@ -738,7 +736,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                     configured
                         ? Icons.cloud_done_rounded
                         : Icons.cloud_outlined,
-                    color: const Color(0xFF4F46E5),
+                    color: StorybookColors.accentSage,
                   ),
                   title: Text(
                     configured
@@ -785,7 +783,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                   key: const ValueKey('controls-invite-contributors-btn'),
                   leading: const Icon(
                     Icons.person_add_alt_1_rounded,
-                    color: Color(0xFF4F46E5),
+                    color: StorybookColors.accentCoralBtn,
                   ),
                   title: const Text(
                     'Invite Contributors',
@@ -844,7 +842,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                   key: const ValueKey('about-manage-plan-tile'),
                   leading: const Icon(
                     Icons.workspace_premium_rounded,
-                    color: Color(0xFF4F46E5),
+                    color: StorybookColors.accentCoralBtn,
                   ),
                   title: const Text('Subscription Plans (Core & Family Pro)'),
                   subtitle: Text(
@@ -874,9 +872,11 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
                 const Divider(height: 1),
                 ListTile(
                   key: const ValueKey('about-backup-tile'),
-                  leading: const Icon(Icons.import_export_rounded),
-                  title: const Text('Export / Import Local Backup'),
-                  subtitle: const Text('Transfer profiles & settings offline'),
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('Save / Restore Profiles & Settings'),
+                  subtitle: const Text(
+                    'Save or restore a dated snapshot on this device',
+                  ),
                   onTap: _showExportImportDialog,
                 ),
               ],
@@ -899,7 +899,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
               const ListTile(
                 leading: Icon(Icons.mail_outline_rounded),
                 title: Text('Support'),
-                subtitle: Text('support@yourtinysyllabus.com'),
+                subtitle: Text('jen@striatumos.consulting'),
               ),
               const Divider(height: 1),
               ListTile(
@@ -959,35 +959,81 @@ class _LangSliderRow extends StatelessWidget {
   }
 }
 
-/// Modal dialog for copying or importing an offline JSON backup.
-///
-/// Owns its [TextEditingController] so disposal waits until the dialog route
-/// finishes animating out.
-class _ExportImportBackupDialog extends StatefulWidget {
-  const _ExportImportBackupDialog({
-    required this.exportedJson,
+/// Modal dialog for saving and restoring dated on-device snapshots of
+/// profiles and settings.
+class _LocalBackupSnapshotsDialog extends StatefulWidget {
+  const _LocalBackupSnapshotsDialog({
+    required this.currentSettings,
     required this.stateStore,
     required this.onRestored,
     required this.parentMessenger,
   });
 
-  final String exportedJson;
+  final AppSettings currentSettings;
   final AppStateStore stateStore;
   final void Function(AppSettings updated) onRestored;
   final ScaffoldMessengerState? parentMessenger;
 
   @override
-  State<_ExportImportBackupDialog> createState() =>
-      _ExportImportBackupDialogState();
+  State<_LocalBackupSnapshotsDialog> createState() =>
+      _LocalBackupSnapshotsDialogState();
 }
 
-class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
-  final TextEditingController _importController = TextEditingController();
+class _LocalBackupSnapshotsDialogState
+    extends State<_LocalBackupSnapshotsDialog> {
+  List<LocalBackupSnapshot> _snapshots = const [];
+  bool _loading = true;
+  bool _saving = false;
+  bool _savedConfirmation = false;
 
   @override
-  void dispose() {
-    _importController.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _loadSnapshots();
+  }
+
+  Future<void> _loadSnapshots() async {
+    final loaded = await widget.stateStore.listBackupSnapshots();
+    if (!mounted) return;
+    setState(() {
+      _snapshots = loaded;
+      _loading = false;
+    });
+  }
+
+  Future<void> _saveSnapshot() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _savedConfirmation = false;
+    });
+    await widget.stateStore.saveBackupSnapshot(widget.currentSettings);
+    final refreshed = await widget.stateStore.listBackupSnapshots();
+    if (!mounted) return;
+    setState(() {
+      _snapshots = refreshed;
+      _saving = false;
+      _savedConfirmation = true;
+    });
+    _showSnack('Profiles & settings saved.');
+  }
+
+  void _restoreSnapshot(LocalBackupSnapshot snapshot) {
+    final restored =
+        snapshot.settings.keepingDeviceZoneOf(widget.currentSettings);
+    widget.onRestored(restored);
+    Navigator.of(context).pop();
+    _showSnack('Profiles & settings restored.');
+  }
+
+  String _formatSnapshotDate(DateTime utcDate) {
+    final local = utcDate.toLocal();
+    final date =
+        '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$date · $hour12:$min $period';
   }
 
   void _showSnack(String message) {
@@ -999,34 +1045,96 @@ class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Local Backup (Export / Import)'),
+      title: const Text('Save / Restore Profiles & Settings'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FilledButton.tonalIcon(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: widget.exportedJson));
-                _showSnack('Backup JSON copied to clipboard');
-              },
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text('Copy Backup JSON'),
+            FilledButton.icon(
+              key: const ValueKey('backup-save-btn'),
+              onPressed: _saving ? null : _saveSnapshot,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_rounded),
+              label: const Text('Save'),
             ),
-            const SizedBox(height: 16),
+            if (_savedConfirmation) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Current profiles & settings saved.',
+                key: ValueKey('backup-save-confirmation'),
+                style: TextStyle(
+                  color: StorybookColors.accentSage,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
             const Text(
-              'Or paste backup JSON below to restore:',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _importController,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: '{ "schemaVersion": 1, ... }',
-                border: OutlineInputBorder(),
+              'Restore',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: StorybookColors.inkPrimary,
               ),
             ),
+            const SizedBox(height: 8),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else if (_snapshots.isEmpty)
+              const Text(
+                'No saved snapshots yet. Tap Save to create one.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: StorybookColors.inkSecondary,
+                ),
+              )
+            else
+              for (final snap in _snapshots) ...[
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  color: StorybookColors.paperLinen,
+                  child: ListTile(
+                    dense: true,
+                    title: Text(
+                      _formatSnapshotDate(snap.savedAt),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    subtitle: Text(
+                      snap.profileCount == 1
+                          ? '1 profile'
+                          : '${snap.profileCount} profiles',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: StorybookColors.inkSecondary,
+                      ),
+                    ),
+                    trailing: FilledButton.tonal(
+                      key: ValueKey('backup-restore-btn-${snap.id}'),
+                      onPressed: () => _restoreSnapshot(snap),
+                      child: const Text('Restore'),
+                    ),
+                  ),
+                ),
+              ],
           ],
         ),
       ),
@@ -1034,21 +1142,6 @@ class _ExportImportBackupDialogState extends State<_ExportImportBackupDialog> {
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Close'),
-        ),
-        FilledButton(
-          onPressed: () {
-            try {
-              final restored = widget.stateStore.importBackupJson(
-                _importController.text,
-              );
-              widget.onRestored(restored);
-              Navigator.of(context).pop();
-              _showSnack('Local backup restored!');
-            } catch (_) {
-              _showSnack('Invalid backup JSON');
-            }
-          },
-          child: const Text('Import'),
         ),
       ],
     );

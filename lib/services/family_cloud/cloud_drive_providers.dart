@@ -412,10 +412,14 @@ class GoogleDriveFamilyCloudProvider
   }
 
   Future<String?> _findFileId(String fileName) async {
+    if (folderId.isEmpty) return null;
+    final safeName = fileName.replaceAll("'", r"\'");
     final query = Uri.encodeQueryComponent(
-      "name = '$fileName' and '$folderId' in parents and trashed = false",
+      "name = '$safeName' and '$folderId' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false",
     );
-    final uri = _apiBaseUri.resolve('files?q=$query&fields=files(id,md5Checksum)');
+    final uri = _apiBaseUri.resolve(
+      'files?q=$query&orderBy=modifiedTime%20desc&fields=files(id,md5Checksum,modifiedTime)',
+    );
     final res = await _client.get(uri, headers: _headers()).timeout(timeout);
     if (res.statusCode < 200 || res.statusCode >= 300) return null;
     final decoded = jsonDecode(res.body) as Map<String, dynamic>;
@@ -566,6 +570,7 @@ class GoogleDriveFamilyCloudProvider
 
   @override
   Future<void> uploadTimerState(RemoteTransitionTimerPayload payload) async {
+    if (folderId.isEmpty) return;
     final bytes = utf8.encode(jsonEncode(payload.toJson()));
     await _uploadMultipartFile(
       fileName: RemoteTransitionTimerPayload.fileName,
@@ -576,6 +581,7 @@ class GoogleDriveFamilyCloudProvider
 
   @override
   Future<RemoteTransitionTimerPayload?> downloadTimerState() async {
+    if (folderId.isEmpty) return null;
     final fileId = await _findFileId(RemoteTransitionTimerPayload.fileName);
     if (fileId == null) return null;
     final res = await _client

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
+import '../theme/storybook_theme.dart';
 
 /// Parent Zone Tab 1: Kid Profile Switcher & Manager (add/edit profiles + birthdays).
 class ProfilesTab extends StatelessWidget {
@@ -50,7 +51,7 @@ class ProfilesTab extends StatelessWidget {
         const SizedBox(height: 6),
         const Text(
           'Age and learning level update automatically from each child\'s birthday.',
-          style: TextStyle(color: Color(0xFF475569)),
+          style: TextStyle(color: StorybookColors.inkSecondary),
         ),
         const SizedBox(height: 16),
         for (final profile in settings.profiles)

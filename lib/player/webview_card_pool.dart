@@ -11,6 +11,74 @@ import '../models/transition_timer_models.dart';
 import 'card_bridge.dart';
 import 'karaoke_highlighter.dart';
 
+/// Determines whether drags starting on a card's play surface belong to the
+/// card's interactive canvas (drawing, tracing, number-drag, crank, physics,
+/// wipe) instead of the outer vertical feed `PageView`.
+class InteractiveDragGuard {
+  InteractiveDragGuard._();
+
+  static const Set<String> interactiveMechanics = {
+    'draw',
+    'trace',
+    'drag',
+    'crank',
+    'swipe',
+    'physics',
+    'slide',
+    'paint',
+    'wipe',
+  };
+
+  static const List<String> _interactiveFormatTokens = [
+    'draw',
+    'trace',
+    'drag',
+    'crank',
+    'maze',
+    'physics',
+    'balance',
+    'slide',
+    'wipe',
+    'peekaboo',
+    'number_drag',
+  ];
+
+  static bool isInteractiveCard({
+    String? mechanic,
+    String? format,
+    String? topic,
+  }) {
+    final m = mechanic?.trim().toLowerCase() ?? '';
+    if (m.isNotEmpty && interactiveMechanics.contains(m)) {
+      return true;
+    }
+    final f = format?.trim().toLowerCase() ?? '';
+    if (f.isNotEmpty) {
+      for (final token in _interactiveFormatTokens) {
+        if (f.contains(token)) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Locks feed scrolling when the card bridge requested it or when a pointer
+  /// starts inside the interior canvas area of an interactive/drag card,
+  /// leaving top/side edge rails and the bottom karaoke bar available to swipe.
+  static bool shouldLockFeedScrollForPointer({
+    required bool hasInteractiveDragSurface,
+    required bool bridgeSwipeLocked,
+    required Offset localPosition,
+    required Size viewportSize,
+  }) {
+    if (bridgeSwipeLocked) return true;
+    if (!hasInteractiveDragSurface) return false;
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) return true;
+    final nx = localPosition.dx / viewportSize.width;
+    final ny = localPosition.dy / viewportSize.height;
+    return nx >= 0.04 && nx <= 0.96 && ny >= 0.12 && ny <= 0.82;
+  }
+}
+
 /// Descriptor for a single playable item in the vertical swipe feed.
 class FeedCardItem {
   const FeedCardItem({
@@ -19,6 +87,8 @@ class FeedCardItem {
     required this.languageCode,
     required this.url,
     this.topic = 'general',
+    this.mechanic,
+    this.format,
     this.estimatedDurationSec = 60,
     this.transitionRole,
     this.transitionCategory,
@@ -32,6 +102,8 @@ class FeedCardItem {
   final String languageCode;
   final Uri url;
   final String topic;
+  final String? mechanic;
+  final String? format;
   final int estimatedDurationSec;
   final TransitionCardRole? transitionRole;
   final TransitionCategory? transitionCategory;
@@ -41,6 +113,12 @@ class FeedCardItem {
 
   bool get isTransitionCard =>
       transitionRole != null || isBuiltInTransitionFallback;
+
+  bool get hasInteractiveDragSurface => InteractiveDragGuard.isInteractiveCard(
+        mechanic: mechanic,
+        format: format,
+        topic: topic,
+      );
 
   String get cacheKey => isBuiltInTransitionFallback
       ? 'builtin::${transitionCategory?.wireName}::${transitionRole?.wireName}::$transitionStepIndex::$languageCode'
@@ -160,6 +238,53 @@ class WebViewCardPool {
             }
             return res;
           };
+        }
+        if (!window.__ytsLangSwitcherRemoved) {
+          window.__ytsLangSwitcherRemoved = true;
+          document.querySelectorAll('.yts-langs').forEach(function(el) {
+            el.hidden = true;
+            el.style.display = 'none';
+            if (el.parentNode) { el.parentNode.removeChild(el); }
+          });
+        }
+        if (!window.__ytsGestureLockHooked) {
+          window.__ytsGestureLockHooked = true;
+          var activeDragPointers = new Set();
+          var dragKinds = { drag: 1, draw: 1, trace: 1, swipe: 1, crank: 1, slide: 1, paint: 1, physics: 1 };
+          function isInteractiveTarget(target) {
+            if (!target || typeof target.closest !== 'function') return false;
+            if (target.closest('[data-yts-interactive],[data-yts-drag],[data-yts-draw]')) return true;
+            if (!target.closest('canvas,.yts-canvas')) return false;
+            try {
+              if (window.YTS && typeof window.YTS.targetsNow === 'function') {
+                var list = window.YTS.targetsNow();
+                if (Array.isArray(list)) {
+                  for (var i = 0; i < list.length; i++) {
+                    var k = String((list[i] && list[i].kind) || '').toLowerCase();
+                    if (dragKinds[k]) return true;
+                  }
+                }
+              }
+            } catch (_) {}
+            return false;
+          }
+          function releasePointer(e) {
+            if (!activeDragPointers.delete(e.pointerId)) return;
+            if (activeDragPointers.size === 0 && window.YtsBridge && window.YtsBridge.postMessage) {
+              window.YtsBridge.postMessage('{"type":"unlock_swipe"}');
+            }
+          }
+          window.addEventListener('pointerdown', function(e) {
+            if (isInteractiveTarget(e.target)) {
+              activeDragPointers.add(e.pointerId);
+              if (activeDragPointers.size === 1 && window.YtsBridge && window.YtsBridge.postMessage) {
+                window.YtsBridge.postMessage('{"type":"lock_swipe"}');
+              }
+            }
+          }, { passive: true, capture: true });
+          window.addEventListener('pointerup', releasePointer, { passive: true, capture: true });
+          window.addEventListener('pointercancel', releasePointer, { passive: true, capture: true });
+          window.addEventListener('lostpointercapture', releasePointer, { passive: true, capture: true });
         }
         if (${isCurrent ? 'false' : 'true'}) {
           var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';

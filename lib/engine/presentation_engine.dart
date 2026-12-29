@@ -49,15 +49,15 @@ class PresentedCard {
 /// - Respects parent-configured [FamilyPlaybackSettings] (delivery timing,
 ///   repeat behavior, approval status).
 /// - Picks ONE language per card using parent language sliders.
-/// - Enforces a 15–20 card same-card cooldown across ALL languages when >1
+/// - Enforces a >= 20 card same-card cooldown across ALL languages when >1
 ///   language is enabled.
 /// - Never auto-advances (UI always requires swipe).
 class PresentationEngine {
   PresentationEngine({
-    this.sameCardCooldown = 18,
+    this.sameCardCooldown = 20,
     this.graduationPolicy = const GraduationPolicy.disabled(),
     Random? random,
-  })  : assert(sameCardCooldown >= 15 && sameCardCooldown <= 20),
+  })  : assert(sameCardCooldown >= 15),
         _random = random ?? Random();
 
   final int sameCardCooldown;
@@ -114,7 +114,7 @@ class PresentationEngine {
 
     for (final card in dedupedById.values) {
       if (!card.isEligibleForFeed) continue;
-      if (!includeTransitionCards && card.isTransitionCard) continue;
+      if (!includeTransitionCards && card.isExcludedFromNormalFeed) continue;
       if (card.source == CardSourceBucket.parentStudio) {
         if (!card.isVisibleToProfile(profile.id)) continue;
         if (familyPlaybackSettings.deliveryTiming ==

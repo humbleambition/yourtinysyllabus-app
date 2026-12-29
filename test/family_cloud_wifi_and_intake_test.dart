@@ -390,6 +390,8 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
+      await tester.ensureVisible(tile);
+      await tester.pump();
       await tester.tap(tile);
       await settle(tester,
           () => find.byType(FamilyCloudScreen).evaluate().isNotEmpty);

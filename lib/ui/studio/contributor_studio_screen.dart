@@ -10,6 +10,7 @@ import '../../studio/studio_media_services.dart';
 import 'photo_studio_screen.dart';
 import 'quick_save_sheet.dart';
 import 'video_studio_screen.dart';
+import '../theme/storybook_theme.dart';
 
 /// Streamlined Contributor Studio for remote parents or grandparents (iOS & Android).
 ///
@@ -129,9 +130,9 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
               ListTile(
                 key: const ValueKey('contributor-pick-photo'),
                 leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFE0E7FF),
+                  backgroundColor: StorybookColors.paperCoralTint,
                   child: Icon(Icons.photo_library_rounded,
-                      color: Color(0xFF4F46E5)),
+                      color: StorybookColors.accentCoralBtn),
                 ),
                 title: const Text('Photo from Library'),
                 subtitle: const Text('Quick Send or open Photo Studio'),
@@ -286,7 +287,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Card(
-            color: const Color(0xFFEEF2FF),
+            color: StorybookColors.paperSageTint,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -295,7 +296,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                   Row(
                     children: [
                       const Icon(Icons.cloud_done_rounded,
-                          color: Color(0xFF4F46E5)),
+                          color: StorybookColors.accentSage),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -303,7 +304,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                           style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF1E1B4B),
+                            color: StorybookColors.inkPrimary,
                           ),
                         ),
                       ),
@@ -421,7 +422,7 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                     card.type == StudioCardType.photo
                         ? Icons.photo_rounded
                         : Icons.videocam_rounded,
-                    color: const Color(0xFF4F46E5),
+                    color: StorybookColors.accentCoralBtn,
                   ),
                   title: Text(
                     card.title.isEmpty ? 'Family Card' : card.title,

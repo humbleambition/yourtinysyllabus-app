@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
+import '../theme/storybook_theme.dart';
 
 /// 60-Second First-Run Onboarding (3 quick steps):
 /// 1. Add first child's name, avatar & birthday
@@ -85,7 +86,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: StorybookColors.paperCream,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -102,8 +103,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                       margin: EdgeInsets.only(right: idx < 2 ? 8 : 0),
                       decoration: BoxDecoration(
                         color: active
-                            ? const Color(0xFF4F46E5)
-                            : const Color(0xFFE2E8F0),
+                            ? StorybookColors.accentCoralBtn
+                            : StorybookColors.paperLinen,
                         borderRadius: BorderRadius.circular(99),
                       ),
                     ),
@@ -168,7 +169,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
   Widget _buildModeChooserScreen() {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: StorybookColors.paperCream,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -182,21 +183,21 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                   fontSize: 30,
                   fontWeight: FontWeight.w900,
                   height: 1.2,
-                  color: Color(0xFF0F172A),
+                  color: StorybookColors.inkPrimary,
                 ),
               ),
               const SizedBox(height: 8),
               const Text(
                 '100% offline-first, ad-free, and private. Choose how you are using this device:',
-                style: TextStyle(fontSize: 15, color: Color(0xFF475569)),
+                style: TextStyle(fontSize: 15, color: StorybookColors.inkSecondary),
               ),
               const SizedBox(height: 24),
               Card(
                 elevation: 0,
-                color: Colors.white,
+                color: StorybookColors.paperCard,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(18),
-                  side: const BorderSide(color: Color(0xFF4F46E5), width: 2),
+                  side: const BorderSide(color: StorybookColors.accentCoralBtn, width: 2),
                 ),
                 child: InkWell(
                   key: const ValueKey('onboarding-parent-setup-btn'),
@@ -210,10 +211,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                         Row(
                           children: [
                             CircleAvatar(
-                              backgroundColor: Color(0xFFE0E7FF),
+                              backgroundColor: StorybookColors.paperCoralTint,
                               child: Icon(
                                 Icons.child_care_rounded,
-                                color: Color(0xFF4F46E5),
+                                color: StorybookColors.accentCoralBtn,
                               ),
                             ),
                             SizedBox(width: 12),
@@ -223,12 +224,12 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
+                                  color: StorybookColors.inkPrimary,
                                 ),
                               ),
                             ),
                             Icon(Icons.arrow_forward_rounded,
-                                color: Color(0xFF4F46E5)),
+                                color: StorybookColors.accentCoralBtn),
                           ],
                         ),
                         SizedBox(height: 10),
@@ -236,7 +237,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                           'Set up a child profile, offline learning packs, languages, and optional private family cloud sync.',
                           style: TextStyle(
                             fontSize: 13,
-                            color: Color(0xFF475569),
+                            color: StorybookColors.inkSecondary,
                           ),
                         ),
                       ],
@@ -248,10 +249,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               if (widget.onJoinContributor != null)
                 Card(
                   elevation: 0,
-                  color: const Color(0xFFF0FDF4),
+                  color: StorybookColors.paperSageTint,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
-                    side: const BorderSide(color: Color(0xFF16A34A), width: 1.5),
+                    side: const BorderSide(color: StorybookColors.accentSage, width: 1.5),
                   ),
                   child: InkWell(
                     key: const ValueKey('onboarding-join-contributor-btn'),
@@ -318,13 +319,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               fontSize: 30,
               fontWeight: FontWeight.w900,
               height: 1.2,
-              color: Color(0xFF0F172A),
+              color: StorybookColors.inkPrimary,
             ),
           ),
           const SizedBox(height: 8),
           const Text(
             '100% offline-first, ad-free, and private. Set up your child in 60 seconds.',
-            style: TextStyle(fontSize: 15, color: Color(0xFF475569)),
+            style: TextStyle(fontSize: 15, color: StorybookColors.inkSecondary),
           ),
           const SizedBox(height: 24),
           const Text(
@@ -344,12 +345,12 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                   height: 56,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: selected ? const Color(0xFFE0E7FF) : Colors.white,
+                    color: selected ? StorybookColors.paperCoralTint : StorybookColors.paperCard,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: selected
-                          ? const Color(0xFF4F46E5)
-                          : const Color(0xFFE2E8F0),
+                          ? StorybookColors.accentCoralBtn
+                          : StorybookColors.hairlineStrong,
                       width: selected ? 3 : 1.5,
                     ),
                   ),
@@ -379,7 +380,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               borderRadius: BorderRadius.circular(14),
               side: const BorderSide(color: Color(0xFFE2E8F0)),
             ),
-            leading: const Icon(Icons.cake_rounded, color: Color(0xFF4F46E5)),
+            leading: const Icon(Icons.cake_rounded, color: StorybookColors.accentCoralBtn),
             title: const Text('Birthday'),
             subtitle: Text(
               '${_birthday.year}-${_birthday.month.toString().padLeft(2, '0')}-${_birthday.day.toString().padLeft(2, '0')} · Age ${preview.ageInYears()} (Band ${preview.ageBand()})',
@@ -419,13 +420,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w900,
-              color: Color(0xFF0F172A),
+              color: StorybookColors.inkPrimary,
             ),
           ),
           const SizedBox(height: 8),
           const Text(
             'Each card plays in one language at a time. You can fine-tune sliders anytime in the Parent Zone.',
-            style: TextStyle(fontSize: 15, color: Color(0xFF475569)),
+            style: TextStyle(fontSize: 15, color: StorybookColors.inkSecondary),
           ),
           const SizedBox(height: 20),
           SwitchListTile(
@@ -449,7 +450,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             Padding(
               padding: const EdgeInsets.only(left: 16),
               child: SwitchListTile(
-                tileColor: const Color(0xFFEEF2FF),
+                tileColor: StorybookColors.paperSageTint,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -493,30 +494,30 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
           style: const TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w900,
-            color: Color(0xFF0F172A),
+            color: StorybookColors.inkPrimary,
           ),
         ),
         const SizedBox(height: 12),
         Text(
           'Age ${profile.ageInYears()} · Languages: ${profile.activeLanguages.join(', ')}',
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, color: Color(0xFF475569)),
+          style: const TextStyle(fontSize: 16, color: StorybookColors.inkSecondary),
         ),
         const SizedBox(height: 24),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFFEEF2FF),
+            color: StorybookColors.paperSageTint,
             borderRadius: BorderRadius.circular(16),
           ),
           child: const Row(
             children: [
-              Icon(Icons.touch_app_rounded, color: Color(0xFF4F46E5)),
+              Icon(Icons.touch_app_rounded, color: StorybookColors.accentSage),
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Parent Tip: Press and hold the top-right corner for 3 seconds anytime to open the locked Parent Zone.',
-                  style: TextStyle(fontSize: 14, color: Color(0xFF1E1B4B)),
+                  'Tip for your grown-up: Press and hold the top-right corner for 3 seconds anytime to open the Parent Zone.',
+                  style: TextStyle(fontSize: 14, color: StorybookColors.inkPrimary),
                 ),
               ),
             ],
@@ -524,11 +525,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         ),
         const SizedBox(height: 20),
         const Text(
-          'Who uses this device?',
+          'Where should this device open?',
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w800,
-            color: Color(0xFF0F172A),
+            color: StorybookColors.inkPrimary,
           ),
         ),
         const SizedBox(height: 8),
@@ -537,11 +538,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
           segments: const [
             ButtonSegment(
               value: DeviceStartZone.kidsZone,
-              label: Text('My child'),
+              label: Text('Kids Zone'),
             ),
             ButtonSegment(
               value: DeviceStartZone.parentZone,
-              label: Text('Only grown-ups'),
+              label: Text('Parent Zone'),
             ),
           ],
           selected: {_startZone},
@@ -550,10 +551,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         const SizedBox(height: 8),
         Text(
           _startZone == DeviceStartZone.kidsZone
-              ? 'Opens in the Kids Zone. Everything else stays behind the Parent Gate.'
-              : 'Opens in the Parent Zone. Tap Kids Zone there to hand it to a child. Pick this only for a phone your child does not use alone.',
+              ? 'Opens in the Kids Zone for your child. Your grown-up can hold the top-right corner for 3 seconds to open the Parent Zone.'
+              : 'Opens in the Parent Zone for your grown-up. Tap Kids Zone anytime to hand this device to a child.',
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          style: const TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
         ),
       ],
     );

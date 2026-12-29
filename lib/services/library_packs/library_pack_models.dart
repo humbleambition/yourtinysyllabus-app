@@ -3,6 +3,57 @@ import '../../models/transition_timer_models.dart';
 import 'card_recalls.dart';
 import 'pack_checks.dart';
 
+/// Optional `graduation_policy` block from `/packs/index.json` (kept disabled
+/// until calibrated in `-v2`).
+class PackGraduationPolicy {
+  const PackGraduationPolicy({
+    this.enabled = false,
+    this.defaultRepeats = 4,
+  });
+
+  final bool enabled;
+  final int defaultRepeats;
+
+  static PackGraduationPolicy? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final rawRepeats = raw['default_repeats'];
+    return PackGraduationPolicy(
+      enabled: raw['enabled'] == true,
+      defaultRepeats: rawRepeats is num ? rawRepeats.toInt() : 4,
+    );
+  }
+}
+
+/// Optional `ladder_map` block from `/packs/index.json`.
+class PackLadderMap {
+  const PackLadderMap({
+    this.version = 1,
+    this.cardToRung = const {},
+  });
+
+  final int version;
+  final Map<String, String> cardToRung;
+
+  static PackLadderMap? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final rawMap = raw['card_to_rung'];
+    final mapped = <String, String>{};
+    if (rawMap is Map) {
+      for (final e in rawMap.entries) {
+        final k = e.key.toString().trim();
+        final v = e.value.toString().trim();
+        if (k.isNotEmpty && v.isNotEmpty) {
+          mapped[k] = v;
+        }
+      }
+    }
+    return PackLadderMap(
+      version: (raw['version'] as num?)?.toInt() ?? 1,
+      cardToRung: mapped,
+    );
+  }
+}
+
 /// Top-level `/packs/index.json` served read-only from our VPS.
 class LibraryPackIndex {
   const LibraryPackIndex({
@@ -11,6 +62,8 @@ class LibraryPackIndex {
     required this.baseUrl,
     this.packs = const [],
     this.recalls = const [],
+    this.graduationPolicy,
+    this.ladderMap,
   });
 
   final int schemaVersion;
@@ -21,6 +74,12 @@ class LibraryPackIndex {
   /// The recall list (A-RECALL-1): cards pulled for a serious safety, legal or
   /// COPPA reason. Not the way to retire a card; that is losing `library`.
   final List<CardRecall> recalls;
+
+  /// Optional `-v2` graduation policy metadata (`enabled: false` by default).
+  final PackGraduationPolicy? graduationPolicy;
+
+  /// Optional `-v2` versioned `ladder_map` (`card_id -> rung_id`).
+  final PackLadderMap? ladderMap;
 
   /// Refuses (throws) an index that is not a version 1 pack list, so an error
   /// page or a wrong file is never read as "no packs".
@@ -34,6 +93,9 @@ class LibraryPackIndex {
           .toString(),
       packs: rawPacks.map(LibraryPackSummary.fromJson).toList(),
       recalls: CardRecall.parseList(json['recalls']),
+      graduationPolicy:
+          PackGraduationPolicy.tryFromJson(json['graduation_policy']),
+      ladderMap: PackLadderMap.tryFromJson(json['ladder_map']),
     );
   }
 }
@@ -62,6 +124,8 @@ class LibraryPackSummary {
     required this.version,
     required this.title,
     required this.topic,
+    this.family,
+    this.excludeFromNormalFeed = false,
     this.languages = const ['en'],
     this.minAge = 2,
     this.maxAge = 8,
@@ -78,6 +142,8 @@ class LibraryPackSummary {
   final int version;
   final String title;
   final String topic;
+  final String? family;
+  final bool excludeFromNormalFeed;
   final List<String> languages;
   final int minAge;
   final int maxAge;
@@ -105,11 +171,16 @@ class LibraryPackSummary {
   factory LibraryPackSummary.fromJson(Map<String, dynamic> json) {
     final manifestPath = (json['manifest_path'] ?? '').toString();
     validateSafeRelativePath(manifestPath);
+    final packId = (json['pack_id'] ?? '').toString();
+    final rawFamily = json['family']?.toString().trim();
     return LibraryPackSummary(
-      packId: (json['pack_id'] ?? '').toString(),
+      packId: packId,
       version: (json['version'] as num?)?.toInt() ?? 1,
       title: (json['title'] ?? '').toString(),
       topic: (json['topic'] ?? 'general').toString(),
+      family: (rawFamily == null || rawFamily.isEmpty) ? null : rawFamily,
+      excludeFromNormalFeed: json['exclude_from_normal_feed'] == true ||
+          packId == 'lib_transition_v1',
       languages: ((json['languages'] as List?) ?? const ['en'])
           .map((e) => e.toString())
           .toList(),
@@ -136,6 +207,7 @@ class LibraryPackManifest {
     required this.version,
     this.minAppVersion = '1.0.0',
     required this.generatedAt,
+    this.excludeFromNormalFeed = false,
     this.cards = const [],
     this.refused = const {},
   });
@@ -145,6 +217,7 @@ class LibraryPackManifest {
   final int version;
   final String minAppVersion;
   final DateTime generatedAt;
+  final bool excludeFromNormalFeed;
   final List<PackCardDescriptor> cards;
 
   /// Approved cards left out of [cards] because their ages or series fields are
@@ -156,6 +229,8 @@ class LibraryPackManifest {
     if (packId.isEmpty) {
       throw const FormatException('Pack manifest has no pack_id');
     }
+    final excludePack = json['exclude_from_normal_feed'] == true ||
+        packId == 'lib_transition_v1';
     final rawCards = _requiredObjects(json, 'cards');
     final refused = refusedPackCards(rawCards);
     return LibraryPackManifest(
@@ -165,10 +240,15 @@ class LibraryPackManifest {
       minAppVersion: (json['min_app_version'] ?? '1.0.0').toString(),
       generatedAt: DateTime.tryParse((json['generated_at'] ?? '').toString()) ??
           DateTime.now().toUtc(),
+      excludeFromNormalFeed: excludePack,
       refused: refused,
       cards: fillMissingSeriesTotals(rawCards
           .where((c) => !refused.containsKey(c['id'].toString()))
-          .map((c) => PackCardDescriptor.fromJson(c, defaultPackId: packId))
+          .map((c) => PackCardDescriptor.fromJson(
+                c,
+                defaultPackId: packId,
+                packExcludeFromNormalFeed: excludePack,
+              ))
           .toList()),
     );
   }
@@ -233,7 +313,9 @@ class PackCardDescriptor {
     this.graduationKey,
     this.formatVersion,
     this.transitionCategory,
+    this.transitionModes = const [],
     this.transitionRole,
+    this.excludeFromNormalFeed = false,
   });
 
   final String id;
@@ -267,7 +349,9 @@ class PackCardDescriptor {
   final String? graduationKey;
   final int? formatVersion;
   final TransitionCategory? transitionCategory;
+  final List<TransitionCategory> transitionModes;
   final TransitionCardRole? transitionRole;
+  final bool excludeFromNormalFeed;
 
   bool get isApprovedLibraryCard => state == 'library';
 
@@ -301,7 +385,9 @@ class PackCardDescriptor {
         graduationKey: graduationKey,
         formatVersion: formatVersion,
         transitionCategory: transitionCategory,
+        transitionModes: transitionModes,
         transitionRole: transitionRole,
+        excludeFromNormalFeed: excludeFromNormalFeed,
       );
 
   static String validateSafeCardId(String id) {
@@ -343,13 +429,16 @@ class PackCardDescriptor {
       graduationKey: graduationKey,
       formatVersion: formatVersion,
       transitionCategory: transitionCategory,
+      transitionModes: transitionModes,
       transitionRole: transitionRole,
+      excludeFromNormalFeed: excludeFromNormalFeed,
     );
   }
 
   factory PackCardDescriptor.fromJson(
     Map<String, dynamic> json, {
     String defaultPackId = '',
+    bool packExcludeFromNormalFeed = false,
   }) {
     final id = validateSafeCardId((json['id'] ?? '').toString());
     final bundlePath = (json['bundle_path'] ?? '').toString();
@@ -400,7 +489,12 @@ class PackCardDescriptor {
       estimatedSeconds: transitionMeta.estimatedDurationSec ??
           LearningCard.defaultEstimatedDurationSec,
       transitionCategory: transitionMeta.transition,
+      transitionModes: transitionMeta.transitionModes,
       transitionRole: transitionMeta.role,
+      excludeFromNormalFeed: transitionMeta.excludeFromNormalFeed ||
+          packExcludeFromNormalFeed ||
+          ((json['pack_id'] ?? defaultPackId).toString() ==
+              'lib_transition_v1'),
       minAppVersion: (json['min_app_version'] ?? '1.0.0').toString(),
       seriesId: (seriesId != null && seriesId.trim().isNotEmpty)
           ? seriesId.trim()

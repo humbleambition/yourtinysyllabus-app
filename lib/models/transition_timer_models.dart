@@ -62,8 +62,10 @@ enum TransitionCardRole {
 /// Clean adapter/parser boundary for optional `-v2` transition-card metadata.
 ///
 /// Accepts flat fields:
+/// - `transition_modes` / `transitionModes`: list of category strings
 /// - `transition`: category string (e.g. `"bedtime"`, `"mealtime"`)
 /// - `role` / `transition_role` / `transitionRole`: `"wind_down"` | `"goodbye"`
+/// - `exclude_from_normal_feed` / `excludeFromNormalFeed`: bool
 /// - `estimated_duration_sec` / `estimatedDurationSec` / `estimated_seconds` /
 ///   `estimatedSeconds`
 ///
@@ -72,15 +74,19 @@ enum TransitionCardRole {
 class TransitionCardMetadata {
   const TransitionCardMetadata({
     this.transition,
+    this.transitionModes = const [],
     this.role,
     this.estimatedDurationSec,
+    this.excludeFromNormalFeed = false,
   });
 
   final TransitionCategory? transition;
+  final List<TransitionCategory> transitionModes;
   final TransitionCardRole? role;
   final int? estimatedDurationSec;
+  final bool excludeFromNormalFeed;
 
-  bool get isTransitionCard => role != null;
+  bool get isTransitionCard => role != null || transitionModes.isNotEmpty;
 
   static int? parsePositiveDurationSec(Object? raw) {
     if (raw == null) return null;
@@ -97,11 +103,24 @@ class TransitionCardMetadata {
     return rounded > 0 ? rounded : null;
   }
 
+  static List<TransitionCategory> parseModes(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <TransitionCategory>[];
+    for (final entry in raw) {
+      final parsed = TransitionCategory.parse(entry);
+      if (parsed != null && !out.contains(parsed)) {
+        out.add(parsed);
+      }
+    }
+    return out;
+  }
+
   static TransitionCardMetadata parseFromJson(Map<String, dynamic> json) {
     final rawTransition = json['transition'];
     TransitionCategory? transition;
     TransitionCardRole? role;
     int? durationSec;
+    var modes = parseModes(json['transition_modes'] ?? json['transitionModes']);
 
     if (rawTransition is Map) {
       transition = TransitionCategory.parse(
@@ -109,6 +128,11 @@ class TransitionCardMetadata {
             rawTransition['type'] ??
             rawTransition['kind'],
       );
+      if (modes.isEmpty) {
+        modes = parseModes(
+          rawTransition['transition_modes'] ?? rawTransition['transitionModes'],
+        );
+      }
       role = TransitionCardRole.parse(
         rawTransition['role'] ??
             rawTransition['transition_role'] ??
@@ -130,6 +154,17 @@ class TransitionCardMetadata {
       json['role'] ?? json['transition_role'] ?? json['transitionRole'],
     );
 
+    if (transition == null && modes.isNotEmpty) {
+      transition = modes.first;
+    } else if (modes.isEmpty && transition != null) {
+      modes = [transition];
+    }
+
+    final rawExclude =
+        json['exclude_from_normal_feed'] ?? json['excludeFromNormalFeed'];
+    final excludeFromNormalFeed =
+        rawExclude == true || role != null || modes.isNotEmpty;
+
     durationSec ??= parsePositiveDurationSec(
       json['estimated_duration_sec'] ??
           json['estimatedDurationSec'] ??
@@ -139,8 +174,10 @@ class TransitionCardMetadata {
 
     return TransitionCardMetadata(
       transition: transition,
+      transitionModes: modes,
       role: role,
       estimatedDurationSec: durationSec,
+      excludeFromNormalFeed: excludeFromNormalFeed,
     );
   }
 }

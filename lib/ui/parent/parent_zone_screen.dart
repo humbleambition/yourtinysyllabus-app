@@ -15,6 +15,7 @@ import '../../services/library_packs/card_recalls.dart';
 import '../../services/suggestion_service.dart';
 import '../../storage/app_state_store.dart';
 import '../../storage/parent_studio_repository.dart';
+import '../theme/storybook_theme.dart';
 import '../../studio/studio_media_services.dart';
 import '../gate/parent_gate_guard.dart';
 import '../studio/parent_studio_tab.dart';
@@ -289,11 +290,7 @@ class _ParentZoneScreenState extends State<ParentZoneScreen> {
     final isCompact =
         _settings.parentZoneLayoutDensity == ParentZoneLayoutDensity.compact;
 
-    final baseTheme = Theme.of(context);
-    final zonedTheme = baseTheme.copyWith(
-      visualDensity:
-          isCompact ? VisualDensity.compact : VisualDensity.standard,
-    );
+    final zonedTheme = StorybookTheme.buildTheme(compact: isCompact);
 
     return Theme(
       data: zonedTheme,

@@ -332,7 +332,7 @@ class TransitionTimerEngine {
     if (normalBudgetSec <= 0) return const [];
     return [
       for (final card in candidates)
-        if (!card.isTransitionCard &&
+        if (!card.isExcludedFromNormalFeed &&
             card.estimatedDurationSec <= normalBudgetSec)
           card,
     ];
@@ -437,10 +437,9 @@ class TransitionTimerEngine {
     int score(LearningCard c) {
       var s = 0;
       if (!usedCardIds.contains(c.id)) s += 100;
-      if (c.transitionCategory == category) {
+      if (c.matchesTransitionCategory(category)) {
         s += 20;
-      } else if (c.transitionCategory == null ||
-          c.transitionCategory == TransitionCategory.generalBreak) {
+      } else if (c.matchesAnyTransitionCategory) {
         s += 10;
       }
       return s;

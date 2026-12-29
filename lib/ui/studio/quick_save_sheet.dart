@@ -8,6 +8,7 @@ import '../../storage/offline_storage_manager.dart';
 import '../../storage/parent_studio_repository.dart';
 import '../../studio/studio_media_services.dart';
 import 'recipient_selector.dart';
+import '../theme/storybook_theme.dart';
 
 /// Fast 2-Tap Upload ("Quick Save") screen:
 /// Pick photo/video -> optional title/voice label + Recipient Checkboxes ->
@@ -280,7 +281,7 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
                           ? Icons.stop_circle_rounded
                           : Icons.mic_rounded,
                       color:
-                          _recording ? Colors.red : const Color(0xFF4F46E5),
+                          _recording ? StorybookColors.danger : StorybookColors.accentCoralBtn,
                     ),
                     title: Text(
                       _recording
@@ -303,7 +304,7 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
                               isPlayingVoice
                                   ? Icons.stop_rounded
                                   : Icons.play_arrow_rounded,
-                              color: const Color(0xFF4F46E5),
+                              color: StorybookColors.accentCoralBtn,
                             ),
                             onPressed: _toggleVoicePlayback,
                           ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
 import '../../services/suggestion_service.dart';
+import '../theme/storybook_theme.dart';
 
 /// Parent Zone Suggest tab: strictly "Suggest a Topic or Game" (anonymous
 /// parent feedback). About & Compliance lives under the Controls tab.
@@ -64,7 +65,7 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
         const SizedBox(height: 6),
         const Text(
           'Anonymous feedback: sends only your idea text and optional age band — zero child names, profiles, or device IDs.',
-          style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          style: TextStyle(fontSize: 13, color: StorybookColors.inkSecondary),
         ),
         const SizedBox(height: 12),
         Card(
@@ -110,7 +111,7 @@ class _SuggestAndAboutTabState extends State<SuggestAndAboutTab> {
                   Text(
                     _feedbackBanner!,
                     style: const TextStyle(
-                      color: Color(0xFF15803D),
+                      color: StorybookColors.accentSage,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

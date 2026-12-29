@@ -544,6 +544,8 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
+      await tester.ensureVisible(tile);
+      await tester.pump();
 
       await tester.tap(tile);
       await _settle(
@@ -663,6 +665,17 @@ void main() {
     testWidgets('a backup opens with no gate and keeps this device\'s zone',
         (tester) async {
       final dir = await _tempDir(tester);
+      final store = AppStateStore(directory: dir);
+      await tester.runAsync(
+        () => store.saveBackupSnapshot(
+          AppSettings(
+            onboardingCompleted: true,
+            deviceStartZone: DeviceStartZone.parentZone,
+            profiles: [kidA, kidB],
+          ),
+          now: DateTime.utc(2026, 12, 29, 14, 5),
+        ),
+      );
       var prompts = 0;
       AppSettings? applied;
       await tester.pumpWidget(
@@ -674,7 +687,7 @@ void main() {
                 profiles: [kidA],
               ),
               profile: kidA,
-              stateStore: AppStateStore(directory: dir),
+              stateStore: store,
               onSettingsChanged: (s) => applied = s,
               // Not cleared, and never asked.
               parentGateGuard: ParentGateGuard(
@@ -688,7 +701,7 @@ void main() {
           ),
         ),
       );
-      final backupTile = find.text('Export / Import Local Backup');
+      final backupTile = find.byKey(const ValueKey('about-backup-tile'));
       await tester.scrollUntilVisible(
         backupTile,
         350,
@@ -697,19 +710,16 @@ void main() {
       await tester.ensureVisible(backupTile);
       await tester.pumpAndSettle();
       await tester.tap(backupTile);
-      await tester.pumpAndSettle();
-      expect(find.text('Local Backup (Export / Import)'), findsOneWidget);
+      await _settle(
+        tester,
+        () => find.widgetWithText(FilledButton, 'Restore').evaluate().isNotEmpty,
+      );
+      expect(find.text('Save / Restore Profiles & Settings'), findsWidgets);
+      expect(find.byType(TextField), findsNothing);
       expect(prompts, 0);
 
-      await tester.enterText(
-        find.byType(TextField).last,
-        jsonEncode(AppSettings(
-          onboardingCompleted: true,
-          deviceStartZone: DeviceStartZone.parentZone,
-          profiles: [kidA, kidB],
-        ).toJson()),
-      );
-      await tester.tap(find.text('Import'));
+      final restoreBtn = find.widgetWithText(FilledButton, 'Restore');
+      await tester.tap(restoreBtn);
       await tester.pumpAndSettle();
       expect(applied!.profiles.length, 2);
       expect(applied!.deviceStartZone, DeviceStartZone.kidsZone);

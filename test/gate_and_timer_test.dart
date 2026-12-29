@@ -32,14 +32,29 @@ void main() {
       expect(mulChallenge.verify('160'), isFalse);
     });
 
-    test('generator always creates two-digit operands', () {
+    test('generator creates easy mental-math addition and times-table sums', () {
       final rng = Random(123);
-      for (var i = 0; i < 50; i++) {
+      var sawAdd = false;
+      var sawMultiply = false;
+      for (var i = 0; i < 80; i++) {
         final challenge = ParentGateChallenge.generate(rng);
-        expect(challenge.left, greaterThanOrEqualTo(10));
-        expect(challenge.right, greaterThanOrEqualTo(10));
+        if (challenge.operation == ParentGateOp.add) {
+          sawAdd = true;
+          expect(challenge.left, inInclusiveRange(11, 47));
+          expect(challenge.right, inInclusiveRange(11, 48));
+          expect((challenge.left % 10) + (challenge.right % 10),
+              lessThanOrEqualTo(9));
+          expect(challenge.answer, lessThanOrEqualTo(99));
+        } else {
+          sawMultiply = true;
+          expect(challenge.left, inInclusiveRange(3, 9));
+          expect(challenge.right, inInclusiveRange(4, 9));
+          expect(challenge.answer, lessThanOrEqualTo(81));
+        }
         expect(challenge.verify('${challenge.answer}'), isTrue);
       }
+      expect(sawAdd, isTrue);
+      expect(sawMultiply, isTrue);
     });
   });
 

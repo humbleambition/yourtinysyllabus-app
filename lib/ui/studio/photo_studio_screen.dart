@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../models/parent_studio_card.dart';
 import '../../storage/offline_storage_manager.dart';
 import '../../storage/parent_studio_repository.dart';
+import '../theme/storybook_theme.dart';
 import '../../studio/studio_audio_library.dart';
 import '../../studio/studio_media_services.dart';
 import '../../studio/wipe_coordinate_mapper.dart';
@@ -186,7 +187,7 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                   Card(
                     margin: EdgeInsets.zero,
                     color: recordedAudioFile != null
-                        ? const Color(0xFFEEF2FF)
+                        ? StorybookColors.paperSageTint
                         : null,
                     child: ValueListenableBuilder<bool>(
                       valueListenable: _voicePlayer.playingListenable,
@@ -198,7 +199,7 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                 : Icons.mic_rounded,
                             color: recording
                                 ? Colors.red
-                                : const Color(0xFF4F46E5),
+                                : StorybookColors.accentCoralBtn,
                           ),
                           title: Text(
                             recording
@@ -223,7 +224,7 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                     isPlayingVoice
                                         ? Icons.stop_rounded
                                         : Icons.play_arrow_rounded,
-                                    color: const Color(0xFF4F46E5),
+                                    color: StorybookColors.accentCoralBtn,
                                   ),
                                   onPressed: () async {
                                     if (isPlayingVoice) {

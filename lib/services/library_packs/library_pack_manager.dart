@@ -145,6 +145,7 @@ class LibraryPackManager {
     var totalSeconds = 0;
 
     for (final card in cached) {
+      if (card.isExcludedFromNormalFeed) continue;
       if (childAge < card.minAge || childAge > card.maxAge) continue;
       // A ladder-locked card cannot be played yet, so it does not fill the bank.
       if (!ladderGate.isUnlocked(card, profile, childAge)) continue;
@@ -286,7 +287,10 @@ class LibraryPackManager {
         continue;
       }
       if (childAge < summary.minAge || childAge > summary.maxAge) continue;
-      if (!profile.enabledTopics.contains(summary.topic)) continue;
+      if (!summary.excludeFromNormalFeed &&
+          !profile.enabledTopics.contains(summary.topic)) {
+        continue;
+      }
 
       final manifestKey = summary.manifestPath;
       try {
@@ -320,7 +324,11 @@ class LibraryPackManager {
             continue;
           }
           if (childAge < card.minAge || childAge > card.maxAge) continue;
-          if (!profile.enabledTopics.contains(card.topic)) continue;
+          if (!card.excludeFromNormalFeed &&
+              !summary.excludeFromNormalFeed &&
+              !profile.enabledTopics.contains(card.topic)) {
+            continue;
+          }
           if (!_hasEnabledLanguage(card.toLearningCard(), profile)) continue;
           candidateCards.add(card);
         }
@@ -341,8 +349,10 @@ class LibraryPackManager {
         break;
       }
       if (sourceChanged()) break;
-      if (bufferedSeconds >= targetSeconds ||
+      final isTransitionBankCard = descriptor.excludeFromNormalFeed;
+      if ((!isTransitionBankCard && bufferedSeconds >= targetSeconds) ||
           storage.libraryRecords.length >= targetDuration.targetCards) {
+        if (!isTransitionBankCard) continue;
         break;
       }
       final alreadyCached = await storage.hasLibraryCard(descriptor.id);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/kid_profile.dart';
 import '../../models/parent_studio_card.dart';
+import '../theme/storybook_theme.dart';
 
 /// Multi-kid recipient checkboxes with a one-tap "All Kids" toggle.
 class RecipientSelector extends StatelessWidget {
@@ -65,7 +66,7 @@ class RecipientSelector extends StatelessWidget {
             ),
             subtitle: const Text('Show in every child’s feed'),
             secondary: const CircleAvatar(
-              backgroundColor: Color(0xFFE0E7FF),
+              backgroundColor: StorybookColors.paperCoralTint,
               child: Text('👨‍👩‍👧‍👦'),
             ),
           ),

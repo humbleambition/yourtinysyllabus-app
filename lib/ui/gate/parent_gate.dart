@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../player/voice_player.dart';
+import '../theme/storybook_theme.dart';
 import 'parent_gate_math.dart';
 
 /// Invisible top-corner 3-second long-press trigger for the Parent Gate.
@@ -26,6 +27,7 @@ class _ParentGateHoldCornerState extends State<ParentGateHoldCorner>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   bool _holding = false;
+  int? _activePointerId;
 
   @override
   void initState() {
@@ -36,6 +38,7 @@ class _ParentGateHoldCornerState extends State<ParentGateHoldCorner>
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
           _holding = false;
+          _activePointerId = null;
           _controller.reset();
           HapticFeedback.mediumImpact();
           widget.onHoldComplete();
@@ -49,12 +52,14 @@ class _ParentGateHoldCornerState extends State<ParentGateHoldCorner>
     super.dispose();
   }
 
-  void _startHold() {
+  void _startHold(int pointerId) {
+    _activePointerId = pointerId;
     setState(() => _holding = true);
     _controller.forward(from: 0);
   }
 
   void _cancelHold() {
+    _activePointerId = null;
     if (!_holding) return;
     setState(() => _holding = false);
     _controller.stop();
@@ -68,11 +73,22 @@ class _ParentGateHoldCornerState extends State<ParentGateHoldCorner>
       right: 0,
       width: 72,
       height: 72,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTapDown: (_) => _startHold(),
-        onTapUp: (_) => _cancelHold(),
-        onTapCancel: _cancelHold,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) => _startHold(event.pointer),
+        onPointerMove: (event) {
+          if (event.pointer != _activePointerId) return;
+          final p = event.localPosition;
+          if (p.dx < -32 || p.dy > 104 || p.dx > 104 || p.dy < -32) {
+            _cancelHold();
+          }
+        },
+        onPointerUp: (event) {
+          if (event.pointer == _activePointerId) _cancelHold();
+        },
+        onPointerCancel: (event) {
+          if (event.pointer == _activePointerId) _cancelHold();
+        },
         child: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
@@ -81,14 +97,23 @@ class _ParentGateHoldCornerState extends State<ParentGateHoldCorner>
               return const SizedBox.expand();
             }
             return Center(
-              child: SizedBox(
-                width: 34,
-                height: 34,
+              child: Container(
+                width: 48,
+                height: 48,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: const Color(0xB81F2421),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: StorybookColors.paperCream.withValues(alpha: 0.45),
+                  ),
+                ),
                 child: CircularProgressIndicator(
+                  key: const ValueKey('parent-gate-hold-ring'),
                   value: _controller.value,
-                  strokeWidth: 3.5,
-                  color: Colors.white.withValues(alpha: 0.75),
-                  backgroundColor: Colors.black26,
+                  strokeWidth: 4.5,
+                  color: StorybookColors.paperCream,
+                  backgroundColor: Colors.white24,
                 ),
               ),
             );
@@ -176,7 +201,7 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: StorybookColors.paperCream,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -217,7 +242,7 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
                       const Icon(
                         Icons.lock_outline_rounded,
                         size: 56,
-                        color: Color(0xFF4F46E5),
+                        color: StorybookColors.accentCoralBtn,
                       ),
                       const SizedBox(height: 12),
                       const Text(
@@ -226,14 +251,14 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: StorybookColors.inkPrimary,
                         ),
                       ),
                       const SizedBox(height: 8),
                       const Text(
                         'Solve this to enter the Parent Zone:',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 16, color: Color(0xFF475569)),
+                        style: TextStyle(fontSize: 16, color: StorybookColors.inkSecondary),
                       ),
                       const SizedBox(height: 24),
                       Container(
@@ -242,10 +267,10 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
                           horizontal: 24,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: StorybookColors.paperCard,
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: const Color(0xFFE2E8F0),
+                            color: StorybookColors.hairlineStrong,
                             width: 2,
                           ),
                         ),
@@ -256,7 +281,7 @@ class _ParentGateScreenState extends State<ParentGateScreen> {
                             fontSize: 36,
                             fontWeight: FontWeight.w900,
                             letterSpacing: 2,
-                            color: Color(0xFF1E1B4B),
+                            color: StorybookColors.inkPrimary,
                           ),
                         ),
                       ),

@@ -41,7 +41,9 @@ class LearningCard {
     this.graduationKey,
     this.formatVersion,
     this.transitionCategory,
+    this.transitionModes = const [],
     this.transitionRole,
+    this.excludeFromNormalFeed = false,
   });
 
   static const int defaultEstimatedDurationSec = 60;
@@ -115,10 +117,31 @@ class LearningCard {
   /// Optional `-v2` transition category (`transition`: bedtime, mealtime, etc.).
   final TransitionCategory? transitionCategory;
 
-  /// Optional `-v2` transition role (`role`: `wind_down` | `goodbye`).
+  /// Optional `-v2` transition mode list (`transition_modes`).
+  final List<TransitionCategory> transitionModes;
+
+  /// Optional `-v2` transition role (`role` / `transition_role`: `wind_down` | `goodbye`).
   final TransitionCardRole? transitionRole;
 
-  bool get isTransitionCard => transitionRole != null;
+  /// Explicitly marks a card as excluded from the normal feed (e.g. transition
+  /// bank cards in `lib_transition_v1`).
+  final bool excludeFromNormalFeed;
+
+  bool get isTransitionCard =>
+      transitionRole != null || transitionModes.isNotEmpty;
+
+  bool get isExcludedFromNormalFeed =>
+      excludeFromNormalFeed ||
+      isTransitionCard ||
+      packId == 'lib_transition_v1';
+
+  bool matchesTransitionCategory(TransitionCategory category) =>
+      transitionModes.contains(category) || transitionCategory == category;
+
+  bool get matchesAnyTransitionCategory =>
+      transitionModes.contains(TransitionCategory.generalBreak) ||
+      transitionCategory == TransitionCategory.generalBreak ||
+      (transitionModes.isEmpty && transitionCategory == null);
 
   /// Safe positive duration estimate in seconds for clock-time budgeting.
   int get estimatedDurationSec =>
@@ -275,7 +298,13 @@ class LearningCard {
     if (graduationKey != null) 'graduationKey': graduationKey,
     if (formatVersion != null) 'formatVersion': formatVersion,
     if (transitionCategory != null) 'transition': transitionCategory!.wireName,
-    if (transitionRole != null) 'role': transitionRole!.wireName,
+    if (transitionModes.isNotEmpty)
+      'transition_modes': [for (final m in transitionModes) m.wireName],
+    if (transitionRole != null) ...{
+      'role': transitionRole!.wireName,
+      'transition_role': transitionRole!.wireName,
+    },
+    if (isExcludedFromNormalFeed) 'exclude_from_normal_feed': true,
     'estimated_duration_sec': estimatedDurationSec,
   };
 
@@ -368,7 +397,11 @@ class LearningCard {
       estimatedSeconds:
           transitionMeta.estimatedDurationSec ?? defaultEstimatedDurationSec,
       transitionCategory: transitionMeta.transition,
+      transitionModes: transitionMeta.transitionModes,
       transitionRole: transitionMeta.role,
+      excludeFromNormalFeed: transitionMeta.excludeFromNormalFeed ||
+          ((json['packId'] ?? json['pack_id'])?.toString() ==
+              'lib_transition_v1'),
       packId: (json['packId'] ?? json['pack_id'])?.toString(),
       sha256: json['sha256']?.toString(),
       bundleFolder: json['bundleFolder']?.toString(),
