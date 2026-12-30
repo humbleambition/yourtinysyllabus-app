@@ -48,19 +48,27 @@ class PresentedCard {
 ///   resumes from [KidProfile.seriesProgress] where the child left off.
 /// - Respects parent-configured [FamilyPlaybackSettings] (delivery timing,
 ///   repeat behavior, approval status).
-/// - Picks ONE language per card using parent language sliders.
+/// - Picks ONE language per card using parent language sliders, capped at
+///   [maxConsecutiveSameLanguage] consecutive non-series cards (exempting
+///   sequenced series so episodes keep one language).
 /// - Enforces a >= 20 card same-card cooldown across ALL languages when >1
 ///   language is enabled.
 /// - Never auto-advances (UI always requires swipe).
 class PresentationEngine {
   PresentationEngine({
     this.sameCardCooldown = 20,
+    this.maxConsecutiveSameLanguage = 2,
     this.graduationPolicy = const GraduationPolicy.disabled(),
     Random? random,
   })  : assert(sameCardCooldown >= 15),
+        assert(maxConsecutiveSameLanguage >= 1),
         _random = random ?? Random();
 
   final int sameCardCooldown;
+
+  /// Maximum consecutive non-series cards allowed in the same language when
+  /// another eligible language is available for the card.
+  final int maxConsecutiveSameLanguage;
 
   /// The repeat cap. Off unless the app passes an enabled policy.
   final GraduationPolicy graduationPolicy;
@@ -246,6 +254,31 @@ class PresentationEngine {
     final result = <PresentedCard>[];
     String? lastEmittedCardId = recentIds.isNotEmpty ? recentIds.last : null;
 
+    // Seed trailing language streak from profile.recentlySeen (newest -> oldest)
+    // so paginated queue appends also respect the max consecutive language cap.
+    String? streakLang;
+    var streakCount = 0;
+    if (multiLangEnabled && profile.recentlySeen.isNotEmpty) {
+      streakLang = profile.recentlySeen.first.languageCode;
+      for (final r in profile.recentlySeen) {
+        if (r.languageCode == streakLang) {
+          streakCount++;
+          if (streakCount >= maxConsecutiveSameLanguage) break;
+        } else {
+          break;
+        }
+      }
+    }
+
+    void recordEmittedLanguage(String lang) {
+      if (lang == streakLang) {
+        streakCount++;
+      } else {
+        streakLang = lang;
+        streakCount = 1;
+      }
+    }
+
     // Sort priority new family cards newest-first
     priorityNewFamilyCards.sort((a, b) {
       final at = a.receivedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -260,9 +293,15 @@ class PresentationEngine {
         priorityNewFamilyCards.isNotEmpty) {
       for (final card in priorityNewFamilyCards) {
         if (result.length >= count) break;
-        final lang = _pickLanguage(card, profile);
+        final lang = _pickLanguage(
+          card,
+          profile,
+          streakLang: streakLang,
+          streakCount: streakCount,
+        );
         result.add(PresentedCard(card: card, languageCode: lang));
         recentIds.add(card.id);
+        recordEmittedLanguage(lang);
         lastEmittedCardId = card.id;
         pendingFamilyIdx++;
       }
@@ -281,9 +320,15 @@ class PresentationEngine {
               librarySinceFamily >= 2 ||
               result.isEmpty)) {
         final familyCard = priorityNewFamilyCards[pendingFamilyIdx++];
-        final lang = _pickLanguage(familyCard, profile);
+        final lang = _pickLanguage(
+          familyCard,
+          profile,
+          streakLang: streakLang,
+          streakCount: streakCount,
+        );
         result.add(PresentedCard(card: familyCard, languageCode: lang));
         recentIds.add(familyCard.id);
+        recordEmittedLanguage(lang);
         lastEmittedCardId = familyCard.id;
         librarySinceFamily = 0;
         continue;
@@ -292,9 +337,15 @@ class PresentationEngine {
       if (clusters.isEmpty && pendingResume.isEmpty) {
         if (pendingFamilyIdx < priorityNewFamilyCards.length) {
           final familyCard = priorityNewFamilyCards[pendingFamilyIdx++];
-          final lang = _pickLanguage(familyCard, profile);
+          final lang = _pickLanguage(
+            familyCard,
+            profile,
+            streakLang: streakLang,
+            streakCount: streakCount,
+          );
           result.add(PresentedCard(card: familyCard, languageCode: lang));
           recentIds.add(familyCard.id);
+          recordEmittedLanguage(lang);
           lastEmittedCardId = familyCard.id;
           continue;
         }
@@ -355,16 +406,29 @@ class PresentationEngine {
         }
       }
 
-      final clusterLang = _pickLanguageForCluster(chosenCluster, profile);
+      // Sequenced series stay in one common language (exempt from breaking
+      // mid-series under the consecutive language cap).
+      final clusterLang = _pickLanguageForCluster(
+        chosenCluster,
+        profile,
+        streakLang: streakLang,
+        streakCount: streakCount,
+      );
       for (final card in chosenCluster) {
         if (result.length >= count) break;
         final lang = (clusterLang != null &&
                 _eligibleLanguagesForCard(card, profile).contains(clusterLang))
             ? clusterLang
-            : _pickLanguage(card, profile);
+            : _pickLanguage(
+                card,
+                profile,
+                streakLang: streakLang,
+                streakCount: streakCount,
+              );
         result.add(PresentedCard(card: card, languageCode: lang));
         recentIds.add(card.id);
         seenTurn[card.id] = ++turn;
+        recordEmittedLanguage(lang);
         lastEmittedCardId = card.id;
         librarySinceFamily++;
       }
@@ -395,8 +459,10 @@ class PresentationEngine {
 
   String? _pickLanguageForCluster(
     List<LearningCard> cluster,
-    KidProfile profile,
-  ) {
+    KidProfile profile, {
+    required String? streakLang,
+    required int streakCount,
+  }) {
     if (cluster.length <= 1) return null;
     Set<String>? common;
     for (final card in cluster) {
@@ -405,11 +471,42 @@ class PresentationEngine {
       if (common.isEmpty) return null;
     }
     if (common == null || common.isEmpty) return null;
-    return _pickLanguageFromList(common.toList(), profile);
+    return _pickLanguageWithCap(
+      common.toList(),
+      profile,
+      streakLang: streakLang,
+      streakCount: streakCount,
+    );
   }
 
-  String _pickLanguage(LearningCard card, KidProfile profile) {
+  String _pickLanguage(
+    LearningCard card,
+    KidProfile profile, {
+    required String? streakLang,
+    required int streakCount,
+  }) {
     final eligibleLangs = _eligibleLanguagesForCard(card, profile);
+    return _pickLanguageWithCap(
+      eligibleLangs,
+      profile,
+      streakLang: streakLang,
+      streakCount: streakCount,
+    );
+  }
+
+  String _pickLanguageWithCap(
+    List<String> eligibleLangs,
+    KidProfile profile, {
+    required String? streakLang,
+    required int streakCount,
+  }) {
+    if (eligibleLangs.length <= 1) return eligibleLangs.first;
+    if (streakLang != null && streakCount >= maxConsecutiveSameLanguage) {
+      final uncapped = eligibleLangs.where((l) => l != streakLang).toList();
+      if (uncapped.isNotEmpty) {
+        return _pickLanguageFromList(uncapped, profile);
+      }
+    }
     return _pickLanguageFromList(eligibleLangs, profile);
   }
 

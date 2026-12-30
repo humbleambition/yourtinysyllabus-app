@@ -18,6 +18,14 @@ import 'studio_audio_synthesizer.dart';
 const MethodChannel kStudioAudioChannel =
     MethodChannel('com.striatumos.yourtinysyllabus/studio_audio');
 
+/// Global hook allowing the host app to pause any active Kid Feed WebView/TTS
+/// audio immediately before Parent Studio begins microphone recording.
+class StudioAudioSessionCoordinator {
+  StudioAudioSessionCoordinator._();
+
+  static Future<void> Function()? beforeRecord;
+}
+
 /// Media selected by a parent for a new Parent Studio card.
 class PickedStudioMedia {
   const PickedStudioMedia({
@@ -160,6 +168,7 @@ class PlatformStudioVoiceRecorder implements StudioVoiceRecorder {
   final MethodChannel _channel;
   final LocalFallbackVoiceRecorder _fallback;
   bool _recording = false;
+  bool _starting = false;
   bool _usingFallback = false;
   DateTime? _startedAt;
   String? _activeRecordingPath;
@@ -169,7 +178,12 @@ class PlatformStudioVoiceRecorder implements StudioVoiceRecorder {
 
   @override
   Future<void> startRecording() async {
-    if (isRecording) return;
+    if (isRecording || _starting) return;
+    _starting = true;
+    try {
+      await StudioAudioSessionCoordinator.beforeRecord?.call();
+    } catch (_) {}
+
     _startedAt = DateTime.now();
     _usingFallback = false;
     try {
@@ -194,6 +208,8 @@ class PlatformStudioVoiceRecorder implements StudioVoiceRecorder {
       // Fall back safely if microphone permission is unavailable in simulator.
     } catch (_) {
       // Fallback below.
+    } finally {
+      _starting = false;
     }
 
     _activeRecordingPath = null;
@@ -226,7 +242,11 @@ class PlatformStudioVoiceRecorder implements StudioVoiceRecorder {
         final file = File(recordedPath);
         if (await file.exists()) {
           final bytes = await file.readAsBytes();
-          if (bytes.isNotEmpty) {
+          final ext = p.extension(recordedPath).isNotEmpty
+              ? p.extension(recordedPath).toLowerCase()
+              : '.wav';
+          final minBytes = ext == '.wav' ? 45 : 1;
+          if (bytes.length >= minBytes) {
             final elapsed = reportedDuration ??
                 (startedAt == null
                     ? 800
@@ -234,9 +254,6 @@ class PlatformStudioVoiceRecorder implements StudioVoiceRecorder {
                         .difference(startedAt)
                         .inMilliseconds
                         .clamp(250, 30000));
-            final ext = p.extension(recordedPath).isNotEmpty
-                ? p.extension(recordedPath).toLowerCase()
-                : '.wav';
             return RecordedVoiceClip(
               bytes: bytes,
               extension: ext,

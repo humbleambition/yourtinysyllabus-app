@@ -25,6 +25,17 @@ import UIKit
   private var voicePlayer: AVAudioPlayer?
   private var musicPlayer: AVAudioPlayer?
   private var sfxPlayers: Set<AVAudioPlayer> = []
+  private var audioInterruptionObserver: NSObjectProtocol?
+  private var audioRouteChangeObserver: NSObjectProtocol?
+
+  deinit {
+    if let obs = audioInterruptionObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    if let obs = audioRouteChangeObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -32,10 +43,38 @@ import UIKit
   ) -> Bool {
     AppDelegate.shared = self
     configurePlaybackAudioSession()
+    installAudioSessionObservers()
     if let url = launchOptions?[.url] as? URL {
       _ = handleIncomingSharedURL(url)
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  private func installAudioSessionObservers() {
+    let center = NotificationCenter.default
+    audioInterruptionObserver = center.addObserver(
+      forName: AVAudioSession.interruptionNotification,
+      object: AVAudioSession.sharedInstance(),
+      queue: .main
+    ) { [weak self] notification in
+      guard let self = self else { return }
+      guard
+        let info = notification.userInfo,
+        let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+        let type = AVAudioSession.InterruptionType(rawValue: rawType)
+      else { return }
+      if type == .ended && self.voiceRecorder == nil {
+        self.configurePlaybackAudioSession()
+      }
+    }
+    audioRouteChangeObserver = center.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: AVAudioSession.sharedInstance(),
+      queue: .main
+    ) { [weak self] _ in
+      guard let self = self, self.voiceRecorder == nil else { return }
+      self.configurePlaybackAudioSession()
+    }
   }
 
   override func application(
@@ -302,8 +341,20 @@ import UIKit
       let volume = Float((args["volume"] as? Double) ?? 0.9)
       playStudioSfx(path: path, volume: volume, result: result)
 
-    case "stopAllStudioAudio", "disposeAudio":
+    case "ensurePlaybackSession":
+      if voiceRecorder == nil {
+        configurePlaybackAudioSession()
+      }
+      result(true)
+
+    case "stopAllStudioAudio":
       stopAllStudioAudio()
+      result(nil)
+
+    case "disposeAudio":
+      // Stop playback players without cancelling an active voice recording
+      // owned by a sibling screen or recorder instance.
+      stopPlaybackPlayers()
       result(nil)
 
     default:
@@ -312,8 +363,16 @@ import UIKit
   }
 
   private func startVoiceRecording(path: String, result: @escaping FlutterResult) {
-    stopVoiceClip()
-    cancelVoiceRecording()
+    stopPlaybackPlayers()
+    if let existing = voiceRecorder {
+      existing.stop()
+      voiceRecorder = nil
+    }
+    if let oldPath = activeRecordingPath {
+      try? FileManager.default.removeItem(atPath: oldPath)
+    }
+    activeRecordingPath = nil
+    recordingStartedAt = nil
 
     let session = AVAudioSession.sharedInstance()
     session.requestRecordPermission { [weak self] granted in
@@ -324,6 +383,11 @@ import UIKit
           return
         }
         do {
+          let url = URL(fileURLWithPath: path)
+          try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+          )
           // Record in .playAndRecord with defaultToSpeaker; cleanly restored to
           // .playback on stop so voice notes play back at full speaker volume.
           try session.setCategory(
@@ -341,11 +405,8 @@ import UIKit
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsFloatKey: false,
           ]
-          let url = URL(fileURLWithPath: path)
           let recorder = try AVAudioRecorder(url: url, settings: settings)
-          recorder.prepareToRecord()
-          let started = recorder.record()
-          if !started {
+          if !recorder.prepareToRecord() || !recorder.record() {
             self.configurePlaybackAudioSession()
             result(FlutterError(code: "RECORD_FAILED", message: "Could not start voice recording.", details: nil))
             return
@@ -379,8 +440,9 @@ import UIKit
     // .playback immediately after stopping recording so playback works reliably.
     configurePlaybackAudioSession()
 
+    let exists = path.map { FileManager.default.fileExists(atPath: $0) } ?? false
     result([
-      "path": path ?? "",
+      "path": exists ? (path ?? "") : "",
       "durationMs": elapsedMs,
     ])
   }
@@ -456,14 +518,18 @@ import UIKit
     }
   }
 
-  private func stopAllStudioAudio() {
-    cancelVoiceRecording()
+  private func stopPlaybackPlayers() {
     stopVoiceClip()
     stopStudioMusic()
     for player in sfxPlayers {
       player.stop()
     }
     sfxPlayers.removeAll()
+  }
+
+  private func stopAllStudioAudio() {
+    cancelVoiceRecording()
+    stopPlaybackPlayers()
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

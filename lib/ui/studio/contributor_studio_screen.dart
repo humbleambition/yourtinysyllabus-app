@@ -331,10 +331,10 @@ class _ContributorStudioScreenState extends State<ContributorStudioScreen> {
                   const SizedBox(height: 8),
                   Text(
                     widget.settings.familyCloudConfig.childFolders.length > 1
-                        ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.length} shared child folders (${widget.settings.familyCloudConfig.providerType.displayName} · Invite-Only).'
+                        ? 'Clips upload straight into ${widget.settings.familyCloudConfig.childFolders.length} shared child folders (${widget.settings.familyCloudConfig.providerType.displayName} · Invite-Only).'
                         : widget.settings.familyCloudConfig.childFolders.isNotEmpty
-                            ? 'Zero server middleman: clips upload straight into ${widget.settings.familyCloudConfig.childFolders.values.first.folderName} (${widget.settings.familyCloudConfig.childFolders.values.first.provider.displayName} · Invite-Only).'
-                            : 'Every card you create pushes straight to the family folder — zero server middleman.',
+                            ? 'Clips upload straight into ${widget.settings.familyCloudConfig.childFolders.values.first.folderName} (${widget.settings.familyCloudConfig.childFolders.values.first.provider.displayName} · Invite-Only).'
+                            : 'Every card you create goes straight to the family folder — never through our servers.',
                     style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
                   ),
                   if (_recipientProfiles.isNotEmpty) ...[

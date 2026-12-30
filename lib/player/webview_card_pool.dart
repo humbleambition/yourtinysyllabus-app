@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
@@ -10,6 +11,9 @@ import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import '../models/transition_timer_models.dart';
 import 'card_bridge.dart';
 import 'karaoke_highlighter.dart';
+
+const MethodChannel _kPlaybackAudioSessionChannel =
+    MethodChannel('com.striatumos.yourtinysyllabus/studio_audio');
 
 /// Determines whether drags starting on a card's play surface belong to the
 /// card's interactive canvas (drawing, tracing, number-drag, crank, physics,
@@ -19,28 +23,48 @@ class InteractiveDragGuard {
 
   static const Set<String> interactiveMechanics = {
     'draw',
+    'draw_it',
     'trace',
+    'trace_it',
     'drag',
+    'number_drag',
     'crank',
     'swipe',
     'physics',
     'slide',
     'paint',
+    'sketch',
     'wipe',
+    'rub',
+    'tilt',
+    'pull',
+    'spin',
+    'pour',
   };
 
   static const List<String> _interactiveFormatTokens = [
     'draw',
+    'draw_it',
     'trace',
+    'trace_it',
     'drag',
+    'drag_match',
+    'match_drag',
     'crank',
+    'gear_train',
+    'dress_steps',
     'maze',
     'physics',
     'balance',
     'slide',
+    'paint',
+    'sketch',
+    'ramp',
+    'pulley',
     'wipe',
     'peekaboo',
     'number_drag',
+    'number-drag',
   ];
 
   static bool isInteractiveCard({
@@ -75,7 +99,7 @@ class InteractiveDragGuard {
     if (viewportSize.width <= 0 || viewportSize.height <= 0) return true;
     final nx = localPosition.dx / viewportSize.width;
     final ny = localPosition.dy / viewportSize.height;
-    return nx >= 0.04 && nx <= 0.96 && ny >= 0.12 && ny <= 0.82;
+    return nx >= 0.03 && nx <= 0.97 && ny >= 0.08 && ny <= 0.84;
   }
 }
 
@@ -90,6 +114,7 @@ class FeedCardItem {
     this.mechanic,
     this.format,
     this.estimatedDurationSec = 60,
+    this.showZhuyin = true,
     this.transitionRole,
     this.transitionCategory,
     this.transitionStepIndex = 1,
@@ -105,6 +130,7 @@ class FeedCardItem {
   final String? mechanic;
   final String? format;
   final int estimatedDurationSec;
+  final bool showZhuyin;
   final TransitionCardRole? transitionRole;
   final TransitionCategory? transitionCategory;
   final int transitionStepIndex;
@@ -208,13 +234,19 @@ class WebViewCardPool {
     return slot;
   }
 
-  Future<void> _injectInteractionHook(
-    WebViewController controller,
-    _PooledSlot slot,
-  ) async {
-    final isCurrent = slot.boundPageIndex == _activeIndex;
-    final hookJs = '''
+  /// Builds the injected JavaScript hook for interaction reporting, replay
+  /// completion bridging, `.yts-langs` cleanup, Zhuyin sync, fail-safe gesture
+  /// unlocking (`pointerup`, `pointercancel`, `lostpointercapture`, `touchend`,
+  /// `blur`, `pagehide`, `visibilitychange`, and 4000ms fail-safe timer), and
+  /// clean audio/active-state coordination.
+  static String buildGestureAndAudioHookJs({
+    required bool isCurrent,
+    required bool isInteractiveCard,
+    required bool showZhuyin,
+  }) {
+    return '''
       (function() {
+        document.documentElement.dataset.ytsInteractiveCard = ${isInteractiveCard ? "'1'" : "'0'"};
         if (!window.__ytsInteractionHooked) {
           window.__ytsInteractionHooked = true;
           var lastSent = 0;
@@ -247,14 +279,46 @@ class WebViewCardPool {
             if (el.parentNode) { el.parentNode.removeChild(el); }
           });
         }
+        if (window.__ytsSyncZhuyin) {
+          window.__ytsSyncZhuyin(${showZhuyin ? 'true' : 'false'});
+        }
         if (!window.__ytsGestureLockHooked) {
           window.__ytsGestureLockHooked = true;
           var activeDragPointers = new Set();
-          var dragKinds = { drag: 1, draw: 1, trace: 1, swipe: 1, crank: 1, slide: 1, paint: 1, physics: 1 };
+          var isLocked = false;
+          var failSafeTimer = null;
+          var dragKinds = {
+            drag: 1, draw: 1, draw_it: 1, trace: 1, trace_it: 1,
+            swipe: 1, crank: 1, slide: 1, slider: 1, paint: 1,
+            physics: 1, number_drag: 1, wipe: 1, rub: 1, sketch: 1,
+            knob: 1, lever: 1, pull: 1, piece: 1, canvas: 1
+          };
+          function clearFailSafe() {
+            if (failSafeTimer !== null) {
+              clearTimeout(failSafeTimer);
+              failSafeTimer = null;
+            }
+          }
+          function armFailSafe() {
+            clearFailSafe();
+            failSafeTimer = setTimeout(forceUnlockAll, 4000);
+          }
+          function forceUnlockAll() {
+            clearFailSafe();
+            var hadLock = isLocked || activeDragPointers.size > 0;
+            activeDragPointers.clear();
+            isLocked = false;
+            if (hadLock && window.YtsBridge && window.YtsBridge.postMessage) {
+              window.YtsBridge.postMessage('{"type":"unlock_swipe"}');
+            }
+          }
+          window.__ytsForceUnlock = forceUnlockAll;
           function isInteractiveTarget(target) {
             if (!target || typeof target.closest !== 'function') return false;
+            if (target.closest('.yts-replay, .yts-karaoke, .yts-top')) return false;
             if (target.closest('[data-yts-interactive],[data-yts-drag],[data-yts-draw]')) return true;
             if (!target.closest('canvas,.yts-canvas')) return false;
+            if (document.documentElement.dataset.ytsInteractiveCard === '1') return true;
             try {
               if (window.YTS && typeof window.YTS.targetsNow === 'function') {
                 var list = window.YTS.targetsNow();
@@ -269,30 +333,79 @@ class WebViewCardPool {
             return false;
           }
           function releasePointer(e) {
-            if (!activeDragPointers.delete(e.pointerId)) return;
-            if (activeDragPointers.size === 0 && window.YtsBridge && window.YtsBridge.postMessage) {
-              window.YtsBridge.postMessage('{"type":"unlock_swipe"}');
+            if (e && typeof e.pointerId === 'number') {
+              activeDragPointers.delete(e.pointerId);
+            }
+            if (activeDragPointers.size === 0) {
+              forceUnlockAll();
             }
           }
           window.addEventListener('pointerdown', function(e) {
             if (isInteractiveTarget(e.target)) {
               activeDragPointers.add(e.pointerId);
+              isLocked = true;
+              armFailSafe();
               if (activeDragPointers.size === 1 && window.YtsBridge && window.YtsBridge.postMessage) {
                 window.YtsBridge.postMessage('{"type":"lock_swipe"}');
               }
             }
           }, { passive: true, capture: true });
+          window.addEventListener('pointermove', function() {
+            if (isLocked || activeDragPointers.size > 0) {
+              armFailSafe();
+            }
+          }, { passive: true, capture: true });
           window.addEventListener('pointerup', releasePointer, { passive: true, capture: true });
           window.addEventListener('pointercancel', releasePointer, { passive: true, capture: true });
           window.addEventListener('lostpointercapture', releasePointer, { passive: true, capture: true });
+          window.addEventListener('touchend', function(e) {
+            if (!e.touches || e.touches.length === 0) forceUnlockAll();
+          }, { passive: true, capture: true });
+          window.addEventListener('touchcancel', function(e) {
+            if (!e.touches || e.touches.length === 0) forceUnlockAll();
+          }, { passive: true, capture: true });
+          window.addEventListener('blur', forceUnlockAll);
+          window.addEventListener('pagehide', forceUnlockAll);
+          window.addEventListener('yts:pause', forceUnlockAll);
+          document.addEventListener('visibilitychange', function() {
+            if (document.hidden) forceUnlockAll();
+          });
         }
         if (${isCurrent ? 'false' : 'true'}) {
+          window.__ytsStartedInactive = true;
+          if (window.__ytsForceUnlock) { window.__ytsForceUnlock(); }
           var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
           window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
           if (window.ytsOnInactive) { window.ytsOnInactive(); }
+        } else {
+          if (window.__ytsActivateCard) {
+            window.__ytsActivateCard({ freshEntry: false });
+          }
         }
       })();
     ''';
+  }
+
+  Future<void> _ensureNativePlaybackSession() async {
+    try {
+      await _kPlaybackAudioSessionChannel.invokeMethod<void>(
+        'ensurePlaybackSession',
+      );
+    } on MissingPluginException {
+      // Safe no-op on desktop/headless tests.
+    } catch (_) {}
+  }
+
+  Future<void> _injectInteractionHook(
+    WebViewController controller,
+    _PooledSlot slot,
+  ) async {
+    final isCurrent = slot.boundPageIndex == _activeIndex;
+    final hookJs = buildGestureAndAudioHookJs(
+      isCurrent: isCurrent,
+      isInteractiveCard: slot.isInteractiveCard,
+      showZhuyin: slot.showZhuyin,
+    );
     try {
       await controller.runJavaScript(hookJs);
     } catch (_) {}
@@ -319,9 +432,12 @@ class WebViewCardPool {
         continue;
       }
       final slot = _slots[pageIndex % slotCount];
+      slot.isInteractiveCard = item.hasInteractiveDragSurface;
+      slot.showZhuyin = item.showZhuyin;
       if (slot.loadedCacheKey != item.cacheKey || slot.boundPageIndex != pageIndex) {
         slot.boundPageIndex = pageIndex;
         slot.loadedCacheKey = item.cacheKey;
+        slot.wasPrewarmedInactive = pageIndex != activeIndex;
         try {
           await slot.controller.loadRequest(item.url);
         } catch (err) {
@@ -338,23 +454,37 @@ class WebViewCardPool {
   /// Notifies the active card to resume and off-screen pooled cards to pause.
   Future<void> notifyActivePage(int activeIndex) async {
     _activeIndex = activeIndex;
+    await _ensureNativePlaybackSession();
     for (final slot in _slots) {
       final isCurrent = slot.boundPageIndex == activeIndex;
-      final js = isCurrent
-          ? '''
-            (function() {
+      final String js;
+      if (isCurrent) {
+        final freshEntry = slot.wasPrewarmedInactive;
+        slot.wasPrewarmedInactive = false;
+        js = '''
+          (function() {
+            if (window.__ytsSyncZhuyin) {
+              window.__ytsSyncZhuyin(${slot.showZhuyin ? 'true' : 'false'});
+            }
+            if (window.__ytsActivateCard) {
+              window.__ytsActivateCard({ freshEntry: ${freshEntry ? 'true' : 'false'} });
+            } else {
               if (window.ytsOnActive) { window.ytsOnActive(); }
               var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
               window.postMessage({ __ytsCmd: true, cmd: 'play' }, origin);
-            })();
-          '''
-          : '''
-            (function() {
-              if (window.ytsOnInactive) { window.ytsOnInactive(); }
-              var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
-              window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
-            })();
-          ''';
+            }
+          })();
+        ''';
+      } else {
+        js = '''
+          (function() {
+            if (window.__ytsForceUnlock) { window.__ytsForceUnlock(); }
+            if (window.ytsOnInactive) { window.ytsOnInactive(); }
+            var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+            window.postMessage({ __ytsCmd: true, cmd: 'pause' }, origin);
+          })();
+        ''';
+      }
       try {
         await slot.controller.runJavaScript(js);
       } catch (_) {
@@ -363,8 +493,28 @@ class WebViewCardPool {
     }
   }
 
-  /// Re-activates the currently visible page (e.g., on wake from idle).
-  Future<void> resumeActivePage() => notifyActivePage(_activeIndex);
+  /// Re-activates the currently visible page (e.g., on wake from idle or resume
+  /// from background / Parent Zone) after ensuring the native playback session.
+  Future<void> resumeActivePage() async {
+    await _ensureNativePlaybackSession();
+    final slot = _slots[_activeIndex % slotCount];
+    if (slot.boundPageIndex != _activeIndex) return;
+    const js = '''
+      (function() {
+        if (window.__ytsResumeCard) {
+          window.__ytsResumeCard();
+        } else {
+          if (window.__ytsResumeAllAudio) { window.__ytsResumeAllAudio(); }
+          if (window.ytsOnActive) { window.ytsOnActive(); }
+          var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+          window.postMessage({ __ytsCmd: true, cmd: 'play' }, origin);
+        }
+      })();
+    ''';
+    try {
+      await slot.controller.runJavaScript(js);
+    } catch (_) {}
+  }
 
   /// Forwards real-time TTS karaoke progress to the active HTML5 card.
   Future<void> notifyKaraokeProgress(
@@ -449,4 +599,7 @@ class _PooledSlot {
   final WebViewController controller;
   int? boundPageIndex;
   String? loadedCacheKey;
+  bool wasPrewarmedInactive = false;
+  bool isInteractiveCard = false;
+  bool showZhuyin = true;
 }

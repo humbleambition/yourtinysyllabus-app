@@ -38,6 +38,9 @@ class CardFeedView extends StatefulWidget {
     required this.voicePlayer,
     this.allowedServerPort,
     this.childName = '',
+    this.swipeLockFailSafeDuration = const Duration(seconds: 5),
+    this.onSwipeLockChanged,
+    this.debugBridgeStream,
     this.onCardViewed,
     this.onCardCompleted,
     this.onCardEvent,
@@ -50,6 +53,9 @@ class CardFeedView extends StatefulWidget {
   final VoicePlayer voicePlayer;
   final int? allowedServerPort;
   final String childName;
+  final Duration swipeLockFailSafeDuration;
+  final void Function(bool locked)? onSwipeLockChanged;
+  final Stream<({int pageIndex, CardBridgeMessage message})>? debugBridgeStream;
   final void Function(FeedCardItem item, int index)? onCardViewed;
   final void Function(FeedCardItem item)? onCardCompleted;
   final void Function(FeedCardItem item, CardBridgeMessage message)? onCardEvent;
@@ -65,17 +71,25 @@ class CardFeedController {
   CardFeedController._(this._state);
   final _CardFeedViewState _state;
 
+  bool get isSwipeLocked => _state._effectiveSwipeLocked;
+  void forceUnlockSwipe() => _state._forceUnlockSwipe();
   Future<void> pauseAllAudio() => _state._pauseAllAudio();
   Future<void> notifyIdleState(String state) => _state._notifyIdleState(state);
   Future<void> resumeActiveCard() => _state._resumeActiveCard();
   void jumpToStart() => _state._jumpToStart();
 }
 
-class _CardFeedViewState extends State<CardFeedView> {
+class _CardFeedViewState extends State<CardFeedView>
+    with WidgetsBindingObserver {
   final GlobalKey _feedBoxKey = GlobalKey();
   late final PageController _pageController;
   WebViewCardPool? _pool;
   StreamSubscription<KaraokeHighlightEvent>? _karaokeSub;
+  StreamSubscription<({int pageIndex, CardBridgeMessage message})>?
+      _debugBridgeSub;
+  final Set<int> _activePointers = <int>{};
+  Timer? _swipeLockFailSafeTimer;
+  Timer? _postPointerUnlockTimer;
   int _currentIndex = 0;
   bool _bridgeSwipeLocked = false;
   bool _pointerSwipeLocked = false;
@@ -85,11 +99,15 @@ class _CardFeedViewState extends State<CardFeedView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController();
     _initPoolIfAvailable();
     _karaokeSub = widget.voicePlayer.karaokeStream.listen((event) {
       if (!mounted) return;
       unawaited(_pool?.notifyKaraokeProgress(_currentIndex, event));
+    });
+    _debugBridgeSub = widget.debugBridgeStream?.listen((ev) {
+      _handleBridgeMessage(ev.pageIndex, ev.message);
     });
     widget.onControllerReady?.call(CardFeedController._(this));
     if (widget.items.isNotEmpty) {
@@ -114,6 +132,12 @@ class _CardFeedViewState extends State<CardFeedView> {
   @override
   void didUpdateWidget(covariant CardFeedView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.debugBridgeStream != widget.debugBridgeStream) {
+      unawaited(_debugBridgeSub?.cancel());
+      _debugBridgeSub = widget.debugBridgeStream?.listen((ev) {
+        _handleBridgeMessage(ev.pageIndex, ev.message);
+      });
+    }
     if (oldWidget.items != widget.items && widget.items.isNotEmpty) {
       final oldItem =
           (_currentIndex >= 0 && _currentIndex < oldWidget.items.length)
@@ -122,8 +146,7 @@ class _CardFeedViewState extends State<CardFeedView> {
       final safeIndex = _currentIndex.clamp(0, widget.items.length - 1);
       final newItem = widget.items[safeIndex];
       if (oldItem?.cacheKey != newItem.cacheKey) {
-        _bridgeSwipeLocked = false;
-        _pointerSwipeLocked = false;
+        _forceUnlockSwipe(notify: false);
       }
       if (safeIndex != _currentIndex && _pageController.hasClients) {
         _pageController.jumpToPage(safeIndex);
@@ -134,7 +157,20 @@ class _CardFeedViewState extends State<CardFeedView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      _forceUnlockSwipe();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelSwipeTimers();
+    unawaited(_debugBridgeSub?.cancel());
     unawaited(_karaokeSub?.cancel());
     unawaited(widget.voicePlayer.stop());
     unawaited(_pool?.dispose());
@@ -142,13 +178,70 @@ class _CardFeedViewState extends State<CardFeedView> {
     super.dispose();
   }
 
+  void _cancelSwipeTimers() {
+    _swipeLockFailSafeTimer?.cancel();
+    _swipeLockFailSafeTimer = null;
+    _postPointerUnlockTimer?.cancel();
+    _postPointerUnlockTimer = null;
+  }
+
+  void _armSwipeLockFailSafe() {
+    _swipeLockFailSafeTimer?.cancel();
+    _swipeLockFailSafeTimer = Timer(
+      widget.swipeLockFailSafeDuration,
+      () {
+        if (!mounted) return;
+        _forceUnlockSwipe();
+      },
+    );
+  }
+
+  void _setSwipeLocks({
+    bool? bridge,
+    bool? pointer,
+    bool notify = true,
+  }) {
+    final prevEffective = _effectiveSwipeLocked;
+    final nextBridge = bridge ?? _bridgeSwipeLocked;
+    final nextPointer = pointer ?? _pointerSwipeLocked;
+    if (nextBridge == _bridgeSwipeLocked && nextPointer == _pointerSwipeLocked) {
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _bridgeSwipeLocked = nextBridge;
+        _pointerSwipeLocked = nextPointer;
+      });
+    } else {
+      _bridgeSwipeLocked = nextBridge;
+      _pointerSwipeLocked = nextPointer;
+    }
+    final nextEffective = _effectiveSwipeLocked;
+    if (nextEffective) {
+      _armSwipeLockFailSafe();
+    } else {
+      _cancelSwipeTimers();
+    }
+    if (notify && prevEffective != nextEffective) {
+      widget.onSwipeLockChanged?.call(nextEffective);
+    }
+  }
+
+  void _forceUnlockSwipe({bool notify = true}) {
+    _cancelSwipeTimers();
+    _activePointers.clear();
+    _setSwipeLocks(bridge: false, pointer: false, notify: notify);
+  }
+
   Future<void> _pauseAllAudio() async {
+    _forceUnlockSwipe();
     await widget.voicePlayer.stop();
     await _pool?.pauseAllAudio();
   }
 
   Future<void> _notifyIdleState(String state) async {
     if (state == 'asleep') {
+      _forceUnlockSwipe();
       await widget.voicePlayer.stop();
     }
     await _pool?.notifyIdleState(state);
@@ -161,13 +254,12 @@ class _CardFeedViewState extends State<CardFeedView> {
   void _jumpToStart() {
     // The app may still hold this controller after the feed left the screen.
     if (!mounted) return;
+    _forceUnlockSwipe();
     if (_pageController.hasClients) {
       _pageController.jumpToPage(0);
     }
     setState(() {
       _currentIndex = 0;
-      _bridgeSwipeLocked = false;
-      _pointerSwipeLocked = false;
     });
     if (widget.items.isNotEmpty) {
       unawaited(_pool?.syncWindow(0, widget.items));
@@ -189,18 +281,37 @@ class _CardFeedViewState extends State<CardFeedView> {
   }
 
   void _onFeedPointerDown(PointerDownEvent event) {
+    _postPointerUnlockTimer?.cancel();
+    _postPointerUnlockTimer = null;
+    _activePointers.add(event.pointer);
     if (_shouldClaimPointerAt(_currentIndex, event.position)) {
-      if (!_pointerSwipeLocked) {
-        setState(() => _pointerSwipeLocked = true);
-      }
+      _setSwipeLocks(pointer: true);
     } else if (_pointerSwipeLocked) {
-      setState(() => _pointerSwipeLocked = false);
+      _setSwipeLocks(pointer: false);
     }
   }
 
-  void _onFeedPointerEnd(PointerEvent _) {
+  void _onFeedPointerMove(PointerMoveEvent _) {
+    if (_effectiveSwipeLocked) {
+      _armSwipeLockFailSafe();
+    }
+  }
+
+  void _onFeedPointerEnd(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (_activePointers.isNotEmpty) return;
     if (_pointerSwipeLocked) {
-      setState(() => _pointerSwipeLocked = false);
+      _setSwipeLocks(pointer: false);
+    }
+    if (_bridgeSwipeLocked) {
+      _postPointerUnlockTimer?.cancel();
+      _postPointerUnlockTimer = Timer(
+        const Duration(milliseconds: 350),
+        () {
+          if (!mounted || _activePointers.isNotEmpty) return;
+          _forceUnlockSwipe();
+        },
+      );
     }
   }
 
@@ -213,15 +324,14 @@ class _CardFeedViewState extends State<CardFeedView> {
     switch (message.type) {
       case CardBridgeEventType.lockSwipe:
         widget.onUserActivity?.call();
-        if (!_bridgeSwipeLocked) {
-          setState(() => _bridgeSwipeLocked = true);
-        }
+        if (pageIndex != _currentIndex) break;
+        _postPointerUnlockTimer?.cancel();
+        _postPointerUnlockTimer = null;
+        _setSwipeLocks(bridge: true);
         break;
       case CardBridgeEventType.unlockSwipe:
         widget.onUserActivity?.call();
-        if (_bridgeSwipeLocked) {
-          setState(() => _bridgeSwipeLocked = false);
-        }
+        _setSwipeLocks(bridge: false);
         break;
       case CardBridgeEventType.playVoice:
         if (pageIndex == _currentIndex &&
@@ -260,10 +370,9 @@ class _CardFeedViewState extends State<CardFeedView> {
     widget.onUserActivity?.call();
     if (index == _currentIndex) return;
     unawaited(widget.voicePlayer.stop());
+    _forceUnlockSwipe();
     setState(() {
       _currentIndex = index;
-      _bridgeSwipeLocked = false;
-      _pointerSwipeLocked = false; // Always unlock swipe on page transition
     });
     if (index >= 0 && index < widget.items.length) {
       widget.onCardViewed?.call(widget.items[index], index);
@@ -292,6 +401,7 @@ class _CardFeedViewState extends State<CardFeedView> {
       key: _feedBoxKey,
       behavior: HitTestBehavior.translucent,
       onPointerDown: _onFeedPointerDown,
+      onPointerMove: _onFeedPointerMove,
       onPointerUp: _onFeedPointerEnd,
       onPointerCancel: _onFeedPointerEnd,
       child: PageView.builder(

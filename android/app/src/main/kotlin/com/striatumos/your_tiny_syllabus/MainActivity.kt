@@ -40,6 +40,8 @@ class MainActivity : FlutterActivity() {
     private var mediaRecorder: MediaRecorder? = null
     private var activeRecordingPath: String? = null
     private var recordingStartedAtMs: Long = 0L
+    private var pendingRecordPath: String? = null
+    private var pendingRecordResult: MethodChannel.Result? = null
 
     private var voicePlayer: MediaPlayer? = null
     private var musicPlayer: MediaPlayer? = null
@@ -244,8 +246,63 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            val path = pendingRecordPath
+            val cb = pendingRecordResult
+            pendingRecordPath = null
+            pendingRecordResult = null
+            if (cb != null && path != null) {
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    beginVoiceRecording(path, cb)
+                } else {
+                    cb.error("PERMISSION_DENIED", "Microphone permission denied.", null)
+                }
+            }
+        }
+    }
+
+    private fun beginVoiceRecording(path: String, result: MethodChannel.Result) {
+        stopPlaybackPlayers()
+        cancelVoiceRecordingInternal()
+        try {
+            File(path).parentFile?.mkdirs()
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioSamplingRate(22050)
+            recorder.setAudioEncodingBitRate(64000)
+            recorder.setOutputFile(path)
+            recorder.prepare()
+            recorder.start()
+            mediaRecorder = recorder
+            activeRecordingPath = path
+            recordingStartedAtMs = System.currentTimeMillis()
+            result.success(true)
+        } catch (err: Exception) {
+            cancelVoiceRecordingInternal()
+            result.error("RECORD_ERROR", err.message, null)
+        }
+    }
+
     private fun handleStudioAudioCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "ensurePlaybackSession" -> {
+                result.success(true)
+            }
             "startVoiceRecording" -> {
                 val path = call.argument<String>("path")
                 if (path.isNullOrBlank()) {
@@ -255,39 +312,17 @@ class MainActivity : FlutterActivity() {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
+                    pendingRecordResult?.error("CANCELLED", "Superseded by a new recording request.", null)
+                    pendingRecordPath = path
+                    pendingRecordResult = result
                     ActivityCompat.requestPermissions(
                         this,
                         arrayOf(Manifest.permission.RECORD_AUDIO),
                         REQ_RECORD_AUDIO
                     )
-                    result.error("PERMISSION_DENIED", "Microphone permission requested.", null)
                     return
                 }
-                stopVoiceClip()
-                cancelVoiceRecordingInternal()
-                try {
-                    val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        MediaRecorder(this)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        MediaRecorder()
-                    }
-                    recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-                    recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    recorder.setAudioSamplingRate(22050)
-                    recorder.setAudioEncodingBitRate(64000)
-                    recorder.setOutputFile(path)
-                    recorder.prepare()
-                    recorder.start()
-                    mediaRecorder = recorder
-                    activeRecordingPath = path
-                    recordingStartedAtMs = System.currentTimeMillis()
-                    result.success(true)
-                } catch (err: Exception) {
-                    cancelVoiceRecordingInternal()
-                    result.error("RECORD_ERROR", err.message, null)
-                }
+                beginVoiceRecording(path, result)
             }
             "stopVoiceRecording" -> {
                 val path = activeRecordingPath
@@ -411,8 +446,12 @@ class MainActivity : FlutterActivity() {
                     result.error("SFX_ERROR", err.message, null)
                 }
             }
-            "stopAllStudioAudio", "disposeAudio" -> {
+            "stopAllStudioAudio" -> {
                 stopAllStudioAudio()
+                result.success(null)
+            }
+            "disposeAudio" -> {
+                stopPlaybackPlayers()
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -451,8 +490,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun stopAllStudioAudio() {
-        cancelVoiceRecordingInternal()
+    private fun stopPlaybackPlayers() {
         stopVoiceClip()
         stopStudioMusic()
         for (sfx in sfxPlayers.toList()) {
@@ -460,5 +498,10 @@ class MainActivity : FlutterActivity() {
             try { sfx.release() } catch (_: Exception) {}
         }
         sfxPlayers.clear()
+    }
+
+    private fun stopAllStudioAudio() {
+        cancelVoiceRecordingInternal()
+        stopPlaybackPlayers()
     }
 }

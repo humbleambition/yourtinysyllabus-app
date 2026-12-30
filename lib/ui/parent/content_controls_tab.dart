@@ -981,103 +981,55 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Family Cloud Sync & Contributors',
+          'Family Cloud Sync',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
         Card(
           color: StorybookColors.paperSageTint,
-          child: Column(
-            children: [
-              if (widget.onOpenFamilyCloud != null)
-                ListTile(
-                  key: const ValueKey('controls-family-cloud-tile'),
-                  leading: Icon(
-                    configured
-                        ? Icons.cloud_done_rounded
-                        : Icons.cloud_outlined,
-                    color: StorybookColors.accentSage,
-                  ),
-                  title: Text(
-                    configured
-                        ? 'Family Cloud Sync: $familyName'
-                        : 'Family Cloud Sync',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    configured
-                        ? 'Connected · Equal publishing across iOS & Android'
-                        : 'Connect Google Drive (OAuth), iCloud, OneDrive, or WebDAV',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: configured && widget.onSyncFamilyCloud != null
-                      ? IconButton(
-                          icon: _syncingCloud
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.sync_rounded),
-                          tooltip: 'Sync Now',
-                          onPressed: _syncingCloud
-                              ? null
-                              : () async {
-                                  setState(() => _syncingCloud = true);
-                                  try {
-                                    await widget.onSyncFamilyCloud!();
-                                  } finally {
-                                    if (mounted) {
-                                      setState(() => _syncingCloud = false);
-                                    }
-                                  }
-                                },
-                        )
-                      : const Icon(Icons.chevron_right_rounded),
-                  onTap: widget.onOpenFamilyCloud,
-                ),
-              if (widget.onOpenFamilyCloud != null) ...[
-                const Divider(height: 1),
-                ListTile(
-                  key: const ValueKey('controls-invite-contributors-btn'),
-                  leading: const Icon(
-                    Icons.person_add_alt_1_rounded,
-                    color: StorybookColors.accentCoralBtn,
-                  ),
-                  title: const Text(
-                    'Invite Contributors',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    'Share per-child folders by email or invite link (always free for grandparents & relatives)',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: widget.onOpenFamilyCloud,
-                ),
-              ],
-              if (widget.onOpenContributorJoin != null) ...[
-                const Divider(height: 1),
-                ListTile(
-                  key: const ValueKey('controls-join-contributor-btn'),
-                  leading: const Icon(
-                    Icons.group_add_rounded,
-                    color: Color(0xFF15803D),
-                  ),
-                  title: const Text(
-                    'Join as an Invited Contributor',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text(
-                    'Sign in with Google to auto-discover shared child folders or paste an invite link',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: widget.onOpenContributorJoin,
-                ),
-              ],
-            ],
+          child: ListTile(
+            key: const ValueKey('controls-family-cloud-tile'),
+            leading: Icon(
+              configured ? Icons.cloud_done_rounded : Icons.cloud_outlined,
+              color: StorybookColors.accentSage,
+            ),
+            title: Text(
+              configured
+                  ? 'Family Cloud Sync: $familyName'
+                  : 'Family Cloud Sync',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              configured
+                  ? 'Connected · Share per-child folders across iOS & Android'
+                  : 'Connect Google Drive, iCloud Drive, OneDrive, or WebDAV and manage child folders',
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing: configured && widget.onSyncFamilyCloud != null
+                ? IconButton(
+                    icon: _syncingCloud
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded),
+                    tooltip: 'Sync Now',
+                    onPressed: _syncingCloud
+                        ? null
+                        : () async {
+                            setState(() => _syncingCloud = true);
+                            try {
+                              await widget.onSyncFamilyCloud!();
+                            } finally {
+                              if (mounted) {
+                                setState(() => _syncingCloud = false);
+                              }
+                            }
+                          },
+                  )
+                : const Icon(Icons.chevron_right_rounded),
+            onTap: widget.onOpenFamilyCloud,
           ),
         ),
       ],

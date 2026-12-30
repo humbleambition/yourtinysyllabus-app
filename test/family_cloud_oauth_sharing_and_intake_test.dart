@@ -372,16 +372,32 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Manual Google Drive account & token entry stubs must be gone.
+        // Manual stubs, OAuth labels, and "Zero server middleman" must be gone.
         expect(
           find.text('Managing Parent Google Drive Account'),
           findsNothing,
         );
         expect(find.textContaining('Google Drive Access Token'), findsNothing);
+        expect(find.textContaining('OAuth'), findsNothing);
+        expect(
+          find.textContaining('Zero Server Middleman'),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('Zero server middleman'),
+          findsNothing,
+        );
+        expect(
+          find.text(
+            'Family photos, videos, and voice greetings go strictly between your chosen cloud drive and your devices — never through our servers.',
+          ),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const ValueKey('google-oauth-scope-notes')),
           findsOneWidget,
         );
+        expect(find.text('Connect with Google'), findsOneWidget);
 
         // Sign in with Google OAuth -> auto-provisions root & per-child subfolders.
         await tester.tap(find.byKey(const ValueKey('google-oauth-signin-btn')));

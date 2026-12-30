@@ -181,6 +181,114 @@ class PhotoSticker {
   }
 }
 
+/// Freehand doodle stroke placed on a Photo Studio card using normalized
+/// `[0.0, 1.0]` viewport coordinates.
+class PhotoDoodleStroke {
+  const PhotoDoodleStroke({
+    required this.id,
+    this.colorHex = '#FACC15',
+    this.strokeWidth = 6.0,
+    this.points = const [],
+  });
+
+  final String id;
+  final String colorHex;
+  final double strokeWidth;
+  final List<({double x, double y})> points;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'color_hex': colorHex,
+        'stroke_width': strokeWidth,
+        'points': [
+          for (final pt in points)
+            {
+              'x': double.parse(pt.x.clamp(0.0, 1.0).toStringAsFixed(4)),
+              'y': double.parse(pt.y.clamp(0.0, 1.0).toStringAsFixed(4)),
+            },
+        ],
+      };
+
+  factory PhotoDoodleStroke.fromJson(Map<String, dynamic> json) {
+    final rawPts = (json['points'] as List?) ?? const [];
+    final pts = <({double x, double y})>[];
+    for (final item in rawPts) {
+      if (item is Map) {
+        pts.add((
+          x: ((item['x'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
+          y: ((item['y'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
+        ));
+      }
+    }
+    return PhotoDoodleStroke(
+      id: (json['id'] ?? '').toString(),
+      colorHex: (json['color_hex'] ?? '#FACC15').toString(),
+      strokeWidth: ((json['stroke_width'] as num?)?.toDouble() ?? 6.0)
+          .clamp(1.0, 28.0),
+      points: pts,
+    );
+  }
+}
+
+/// Draggable text caption overlay placed on a Photo Studio card using
+/// normalized `[0.0, 1.0]` viewport coordinates.
+class PhotoTextOverlay {
+  const PhotoTextOverlay({
+    required this.id,
+    required this.text,
+    this.x = 0.5,
+    this.y = 0.25,
+    this.colorHex = '#FFFFFF',
+    this.fontSize = 24.0,
+  });
+
+  final String id;
+  final String text;
+  final double x;
+  final double y;
+  final String colorHex;
+  final double fontSize;
+
+  PhotoTextOverlay copyWith({
+    String? id,
+    String? text,
+    double? x,
+    double? y,
+    String? colorHex,
+    double? fontSize,
+  }) {
+    return PhotoTextOverlay(
+      id: id ?? this.id,
+      text: text ?? this.text,
+      x: (x ?? this.x).clamp(0.0, 1.0),
+      y: (y ?? this.y).clamp(0.0, 1.0),
+      colorHex: colorHex ?? this.colorHex,
+      fontSize: (fontSize ?? this.fontSize).clamp(12.0, 56.0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'x': double.parse(x.clamp(0.0, 1.0).toStringAsFixed(4)),
+        'y': double.parse(y.clamp(0.0, 1.0).toStringAsFixed(4)),
+        'color_hex': colorHex,
+        'font_size': fontSize,
+      };
+
+  factory PhotoTextOverlay.fromJson(Map<String, dynamic> json) {
+    return PhotoTextOverlay(
+      id: (json['id'] ?? '').toString(),
+      text: (json['text'] ?? '').toString(),
+      x: ((json['x'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
+      y: ((json['y'] as num?)?.toDouble() ?? 0.25).clamp(0.0, 1.0),
+      colorHex: (json['color_hex'] ?? '#FFFFFF').toString(),
+      fontSize: ((json['font_size'] as num?)?.toDouble() ?? 24.0)
+          .clamp(12.0, 56.0),
+    );
+  }
+}
+
 /// Timestamped sound-effect drop on a Video Studio timeline.
 class VideoSfxEvent {
   const VideoSfxEvent({
@@ -293,6 +401,9 @@ class ParentStudioCardManifest {
     this.crop = const PhotoCropConfig(),
     this.hotspots = const [],
     this.stickers = const [],
+    this.photoFilter = 'none',
+    this.doodles = const [],
+    this.textOverlays = const [],
     this.peekabooEnabled = false,
     this.videoTrim,
     this.sizeBytes = 0,
@@ -320,6 +431,9 @@ class ParentStudioCardManifest {
   final PhotoCropConfig crop;
   final List<PhotoHotspot> hotspots;
   final List<PhotoSticker> stickers;
+  final String photoFilter;
+  final List<PhotoDoodleStroke> doodles;
+  final List<PhotoTextOverlay> textOverlays;
   final bool peekabooEnabled;
   final VideoTrimConfig? videoTrim;
   final int sizeBytes;
@@ -351,6 +465,9 @@ class ParentStudioCardManifest {
     PhotoCropConfig? crop,
     List<PhotoHotspot>? hotspots,
     List<PhotoSticker>? stickers,
+    String? photoFilter,
+    List<PhotoDoodleStroke>? doodles,
+    List<PhotoTextOverlay>? textOverlays,
     bool? peekabooEnabled,
     VideoTrimConfig? videoTrim,
     int? sizeBytes,
@@ -375,6 +492,9 @@ class ParentStudioCardManifest {
       crop: crop ?? this.crop,
       hotspots: hotspots ?? this.hotspots,
       stickers: stickers ?? this.stickers,
+      photoFilter: photoFilter ?? this.photoFilter,
+      doodles: doodles ?? this.doodles,
+      textOverlays: textOverlays ?? this.textOverlays,
       peekabooEnabled: peekabooEnabled ?? this.peekabooEnabled,
       videoTrim: videoTrim ?? this.videoTrim,
       sizeBytes: sizeBytes ?? this.sizeBytes,
@@ -422,6 +542,11 @@ class ParentStudioCardManifest {
         'crop': crop.toJson(),
         'hotspots': hotspots.map((h) => h.toJson()).toList(),
         'stickers': stickers.map((s) => s.toJson()).toList(),
+        if (photoFilter != 'none') 'photo_filter': photoFilter,
+        if (doodles.isNotEmpty)
+          'doodles': doodles.map((d) => d.toJson()).toList(),
+        if (textOverlays.isNotEmpty)
+          'text_overlays': textOverlays.map((t) => t.toJson()).toList(),
         'peekaboo_enabled': peekabooEnabled,
         'video_trim': videoTrim?.toJson(),
         'size_bytes': sizeBytes,
@@ -449,6 +574,8 @@ class ParentStudioCardManifest {
 
     final rawHotspots = (json['hotspots'] as List?) ?? const [];
     final rawStickers = (json['stickers'] as List?) ?? const [];
+    final rawDoodles = (json['doodles'] as List?) ?? const [];
+    final rawTextOverlays = (json['text_overlays'] as List?) ?? const [];
     final FamilyCardApprovalStatus approvalStatus;
     if (json.containsKey('approval_status')) {
       final rawApproval = json['approval_status']?.toString().trim() ?? '';
@@ -482,6 +609,15 @@ class ParentStudioCardManifest {
       stickers: rawStickers
           .whereType<Map<String, dynamic>>()
           .map(PhotoSticker.fromJson)
+          .toList(),
+      photoFilter: (json['photo_filter'] ?? 'none').toString(),
+      doodles: rawDoodles
+          .whereType<Map<String, dynamic>>()
+          .map(PhotoDoodleStroke.fromJson)
+          .toList(),
+      textOverlays: rawTextOverlays
+          .whereType<Map<String, dynamic>>()
+          .map(PhotoTextOverlay.fromJson)
           .toList(),
       peekabooEnabled: (json['peekaboo_enabled'] as bool?) ?? false,
       videoTrim: json['video_trim'] is Map<String, dynamic>

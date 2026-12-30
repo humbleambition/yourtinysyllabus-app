@@ -87,6 +87,18 @@ class VoicePlayer {
     if (_initialized) return;
     _initialized = true;
     try {
+      await _tts.setSharedInstance(true);
+      await _tts.setIosAudioCategory(
+        IosTextToSpeechAudioCategory.playback,
+        const [
+          IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+          IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+        ],
+      );
+    } catch (_) {
+      // Safe no-op on non-iOS platforms and unit tests.
+    }
+    try {
       _tts.setProgressHandler(handleTtsProgress);
       _tts.setCompletionHandler(handleTtsComplete);
       _tts.setCancelHandler(handleTtsComplete);

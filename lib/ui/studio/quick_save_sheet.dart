@@ -51,6 +51,7 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   List<String> _recipients = const [ParentStudioCardManifest.allKidsRecipient];
   RecordedVoiceClip? _voiceLabel;
   bool _recording = false;
+  bool _recordingBusy = false;
   bool _saving = false;
   String? _errorText;
 
@@ -117,18 +118,40 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
   }
 
   Future<void> _toggleVoiceRecording() async {
-    if (_recording) {
-      final clip = await _recorder.stopRecording();
+    if (_recordingBusy) return;
+    _recordingBusy = true;
+    try {
+      if (_recording) {
+        final clip = await _recorder.stopRecording();
+        if (!mounted) return;
+        setState(() {
+          _recording = false;
+          if (clip != null && clip.bytes.isNotEmpty) {
+            _voiceLabel = clip;
+            _errorText = null;
+          } else {
+            _errorText = 'Could not capture audio. Please try recording again.';
+          }
+        });
+      } else {
+        await _voicePlayer.stop();
+        await _recorder.startRecording();
+        if (!mounted) return;
+        setState(() {
+          _recording = _recorder.isRecording;
+          _errorText = _recording
+              ? null
+              : 'Microphone is unavailable. Please allow microphone access in Settings.';
+        });
+      }
+    } catch (err) {
       if (!mounted) return;
       setState(() {
         _recording = false;
-        _voiceLabel = clip;
+        _errorText = 'Voice recording failed: $err';
       });
-    } else {
-      await _voicePlayer.stop();
-      await _recorder.startRecording();
-      if (!mounted) return;
-      setState(() => _recording = true);
+    } finally {
+      _recordingBusy = false;
     }
   }
 
@@ -212,9 +235,74 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
             style: const TextStyle(fontWeight: FontWeight.w800),
           ),
         ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
+        body: Column(
           children: [
+            // Prominent one-tap quick-post escape hatch right up front.
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              decoration: BoxDecoration(
+                color: StorybookColors.paperCream,
+                border: Border(
+                  bottom: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: FilledButton.icon(
+                      key: const ValueKey('quick-save-submit'),
+                      onPressed: (_saving || _exceedsCap) ? null : _saveQuick,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_rounded),
+                      label: Text(
+                        _saving
+                            ? 'Posting…'
+                            : (isPhoto ? 'Post Photo' : 'Post Whole Video'),
+                      ),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        textStyle: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.onCustomize != null) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('quick-save-customize'),
+                        onPressed: _saving ? null : _openStudioEditor,
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: const Text('Customize'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          textStyle: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
             // Media preview header
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
@@ -368,49 +456,10 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              key: const ValueKey('quick-save-submit'),
-              onPressed: (_saving || _exceedsCap) ? null : _saveQuick,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.check_circle_rounded),
-              label: Text(_saving ? 'Saving…' : 'Save to Feed'),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                textStyle: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+            const SizedBox(height: 12),
+          ],
+        ),
             ),
-            if (widget.onCustomize != null) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                key: const ValueKey('quick-save-customize'),
-                onPressed: _saving ? null : _openStudioEditor,
-                icon: const Icon(Icons.auto_awesome_rounded),
-                label: Text(
-                  isPhoto
-                      ? 'Customize / Make It Fun (Photo Studio)'
-                      : 'Customize / Make It Fun (Video Studio)',
-                ),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  textStyle: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
           ],
         ),
       ),

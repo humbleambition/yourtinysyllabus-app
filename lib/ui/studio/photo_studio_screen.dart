@@ -7,23 +7,100 @@ import 'package:path/path.dart' as p;
 import '../../models/parent_studio_card.dart';
 import '../../storage/offline_storage_manager.dart';
 import '../../storage/parent_studio_repository.dart';
-import '../theme/storybook_theme.dart';
 import '../../studio/studio_audio_library.dart';
 import '../../studio/studio_media_services.dart';
 import '../../studio/wipe_coordinate_mapper.dart';
+import '../theme/storybook_theme.dart';
 
 enum _PhotoToolTab {
   hotspots,
   stickers,
+  filters,
+  drawText,
   crop,
 }
 
-/// Interactive Photo Studio editor:
-/// - Crop & Rotate (9:16 fill/fit + 90° rotate)
-/// - Draggable/scalable kid-friendly stickers
-/// - Interactive Tap-Zone Hotspots (normalized x, y with voice recording +
-///   voice preview playback or SFX)
-/// - Peekaboo Reveal toggle
+class _PhotoFilterPreset {
+  const _PhotoFilterPreset({
+    required this.id,
+    required this.label,
+    this.matrix,
+  });
+
+  final String id;
+  final String label;
+  final List<double>? matrix;
+}
+
+const List<_PhotoFilterPreset> _kPhotoFilters = [
+  _PhotoFilterPreset(id: 'none', label: 'Original'),
+  _PhotoFilterPreset(
+    id: 'warm',
+    label: 'Warm',
+    matrix: [
+      1.12, 0.04, 0.0, 0, 8,
+      0.02, 1.04, 0.0, 0, 2,
+      0.0, 0.0, 0.88, 0, -4,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _PhotoFilterPreset(
+    id: 'bright',
+    label: 'Bright',
+    matrix: [
+      1.12, 0, 0, 0, 14,
+      0, 1.12, 0, 0, 14,
+      0, 0, 1.12, 0, 14,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _PhotoFilterPreset(
+    id: 'pastel',
+    label: 'Pastel',
+    matrix: [
+      0.92, 0.06, 0.06, 0, 16,
+      0.06, 0.92, 0.06, 0, 16,
+      0.06, 0.06, 0.94, 0, 18,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _PhotoFilterPreset(
+    id: 'bw',
+    label: 'B&W',
+    matrix: [
+      0.299, 0.587, 0.114, 0, 0,
+      0.299, 0.587, 0.114, 0, 0,
+      0.299, 0.587, 0.114, 0, 0,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+];
+
+const List<String> _kDoodlePalette = [
+  '#FACC15',
+  '#FB7185',
+  '#38BDF8',
+  '#4ADE80',
+  '#FFFFFF',
+];
+
+Color _parseHexColor(String hex, {Color fallback = Colors.amber}) {
+  final clean = hex.replaceAll('#', '').trim();
+  if (clean.length == 6) {
+    final val = int.tryParse('FF$clean', radix: 16);
+    if (val != null) return Color(val);
+  }
+  return fallback;
+}
+
+/// Interactive Photo Studio editor with live visual previews for:
+/// - Crop & Rotate (9:16 fill/fit + 90° rotate + 3x3 framing grid)
+/// - Live color Filters (Original, Warm, Bright, Pastel, B&W)
+/// - Draggable/scalable kid-friendly Stickers
+/// - Freehand Doodles & draggable Text overlays
+/// - Interactive Tap-Zone Hotspots (voice recording + preview or SFX)
+/// - Photo-level Voice Greeting recording & preview
+/// - Live translucent Peekaboo cloud preview
 class PhotoStudioScreen extends StatefulWidget {
   const PhotoStudioScreen({
     super.key,
@@ -55,12 +132,21 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
   late PhotoCropConfig _crop;
   late List<PhotoHotspot> _hotspots;
   late List<PhotoSticker> _stickers;
+  late String _photoFilter;
+  late List<PhotoDoodleStroke> _doodles;
+  late List<PhotoTextOverlay> _textOverlays;
   late bool _peekabooEnabled;
+  String? _voiceLabelFile;
   late Map<String, List<int>> _audioFiles;
   final Map<String, String> _audioFilePaths = <String, String>{};
 
   _PhotoToolTab _activeTool = _PhotoToolTab.hotspots;
   String? _selectedStickerId;
+  String? _selectedTextId;
+  String _doodleColorHex = _kDoodlePalette.first;
+  List<({double x, double y})> _activeDoodlePoints = [];
+  bool _recordingPhotoVoice = false;
+  bool _recordingBusy = false;
   bool _saving = false;
   int _idCounter = 1;
 
@@ -74,7 +160,12 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
     _crop = widget.draftManifest.crop;
     _hotspots = List<PhotoHotspot>.from(widget.draftManifest.hotspots);
     _stickers = List<PhotoSticker>.from(widget.draftManifest.stickers);
+    _photoFilter = widget.draftManifest.photoFilter;
+    _doodles = List<PhotoDoodleStroke>.from(widget.draftManifest.doodles);
+    _textOverlays =
+        List<PhotoTextOverlay>.from(widget.draftManifest.textOverlays);
     _peekabooEnabled = widget.draftManifest.peekabooEnabled;
+    _voiceLabelFile = widget.draftManifest.voiceLabelFile;
     _audioFiles = Map<String, List<int>>.from(widget.initialExtraAudio);
   }
 
@@ -98,9 +189,64 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
 
   String _nextId(String prefix) => '${prefix}_${_idCounter++}';
 
+  Future<void> _togglePhotoVoiceRecording() async {
+    if (_recordingBusy) return;
+    _recordingBusy = true;
+    try {
+      if (_recordingPhotoVoice) {
+        final clip = await _recorder.stopRecording();
+        if (!mounted) return;
+        setState(() {
+          _recordingPhotoVoice = false;
+          if (clip != null && clip.bytes.isNotEmpty) {
+            final key = 'audio/voice_label${clip.extension}';
+            _voiceLabelFile = key;
+            _audioFiles[key] = clip.bytes;
+            if (clip.filePath != null) {
+              _audioFilePaths[key] = clip.filePath!;
+            }
+          }
+        });
+      } else {
+        await _voicePlayer.stop();
+        await _recorder.startRecording();
+        if (!mounted) return;
+        setState(() => _recordingPhotoVoice = _recorder.isRecording);
+      }
+    } catch (err) {
+      if (!mounted) return;
+      setState(() => _recordingPhotoVoice = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Voice recording failed: $err')),
+      );
+    } finally {
+      _recordingBusy = false;
+    }
+  }
+
+  Future<void> _playPhotoVoiceGreeting() async {
+    final key = _voiceLabelFile;
+    if (key == null) return;
+    final bytes = _audioFiles[key];
+    if (bytes == null || bytes.isEmpty) return;
+    if (_voicePlayer.isPlaying) {
+      await _voicePlayer.stop();
+      return;
+    }
+    final ext = p.extension(key).isNotEmpty ? p.extension(key) : '.wav';
+    await _voicePlayer.playBytes(
+      Uint8List.fromList(bytes),
+      extension: ext,
+      filePath: _audioFilePaths[key],
+    );
+  }
+
   Future<void> _onCanvasTapUp(TapUpDetails details, Size canvasSize) async {
     if (_activeTool != _PhotoToolTab.hotspots) {
-      setState(() => _selectedStickerId = null);
+      setState(() {
+        _selectedStickerId = null;
+        _selectedTextId = null;
+      });
       return;
     }
     final norm = WipeCoordinateMapper.clientToNormalized(
@@ -118,6 +264,85 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
     await _editHotspotSheet(newHotspot, isNew: true);
   }
 
+  void _onDoodleStart(DragStartDetails details, Size canvasSize) {
+    if (_activeTool != _PhotoToolTab.drawText) return;
+    final norm = WipeCoordinateMapper.clientToNormalized(
+      clientPosition: details.localPosition,
+      stageRect: Offset.zero & canvasSize,
+    );
+    if (norm == null) return;
+    setState(() {
+      _activeDoodlePoints = [(x: norm.dx, y: norm.dy)];
+    });
+  }
+
+  void _onDoodleUpdate(DragUpdateDetails details, Size canvasSize) {
+    if (_activeTool != _PhotoToolTab.drawText) return;
+    final norm = WipeCoordinateMapper.clientToNormalized(
+      clientPosition: details.localPosition,
+      stageRect: Offset.zero & canvasSize,
+    );
+    if (norm == null) return;
+    setState(() {
+      _activeDoodlePoints = [
+        ..._activeDoodlePoints,
+        (x: norm.dx, y: norm.dy),
+      ];
+    });
+  }
+
+  void _onDoodleEnd(DragEndDetails _) {
+    if (_activeTool != _PhotoToolTab.drawText) return;
+    if (_activeDoodlePoints.isEmpty) return;
+    final stroke = PhotoDoodleStroke(
+      id: _nextId('ddl'),
+      colorHex: _doodleColorHex,
+      strokeWidth: 6.0,
+      points: List<({double x, double y})>.from(_activeDoodlePoints),
+    );
+    setState(() {
+      _doodles = [..._doodles, stroke];
+      _activeDoodlePoints = [];
+    });
+  }
+
+  Future<void> _editTextOverlay({PhotoTextOverlay? existing}) async {
+    final res = await showDialog<({String action, String text, String colorHex})>(
+      context: context,
+      builder: (_) => _TextOverlayDialog(
+        existing: existing,
+        initialColorHex: existing?.colorHex ?? _doodleColorHex,
+      ),
+    );
+    if (!mounted || res == null) return;
+    if (res.action == 'delete' && existing != null) {
+      setState(() {
+        _textOverlays.removeWhere((t) => t.id == existing.id);
+        _selectedTextId = null;
+      });
+    } else if (res.action == 'save' && res.text.isNotEmpty) {
+      setState(() {
+        if (existing != null) {
+          final idx = _textOverlays.indexWhere((t) => t.id == existing.id);
+          if (idx >= 0) {
+            _textOverlays[idx] = existing.copyWith(
+              text: res.text,
+              colorHex: res.colorHex,
+            );
+          }
+        } else {
+          final created = PhotoTextOverlay(
+            id: _nextId('txt'),
+            text: res.text,
+            colorHex: res.colorHex,
+          );
+          _textOverlays = [..._textOverlays, created];
+          _selectedTextId = created.id;
+        }
+      });
+    }
+  }
+
   Future<void> _editHotspotSheet(
     PhotoHotspot hotspot, {
     required bool isNew,
@@ -130,6 +355,7 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
     String? recordedLocalPath =
         recordedAudioFile != null ? _audioFilePaths[recordedAudioFile] : null;
     bool recording = false;
+    bool busy = false;
 
     final result = await showModalBottomSheet<String>(
       context: context,
@@ -183,7 +409,6 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  // Record & Play Back Voice option
                   Card(
                     margin: EdgeInsets.zero,
                     color: recordedAudioFile != null
@@ -247,22 +472,30 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                               FilledButton.tonal(
                                 key: const ValueKey('hotspot-record-btn'),
                                 onPressed: () async {
-                                  if (recording) {
-                                    final clip = await _recorder.stopRecording();
-                                    setSheetState(() {
-                                      recording = false;
-                                      if (clip != null) {
-                                        recordedAudioFile =
-                                            'audio/${hotspot.id}${clip.extension}';
-                                        recordedBytes = clip.bytes;
-                                        recordedLocalPath = clip.filePath;
-                                        selectedSfx = null;
-                                      }
-                                    });
-                                  } else {
-                                    await _voicePlayer.stop();
-                                    await _recorder.startRecording();
-                                    setSheetState(() => recording = true);
+                                  if (busy) return;
+                                  busy = true;
+                                  try {
+                                    if (recording) {
+                                      final clip =
+                                          await _recorder.stopRecording();
+                                      setSheetState(() {
+                                        recording = false;
+                                        if (clip != null) {
+                                          recordedAudioFile =
+                                              'audio/${hotspot.id}${clip.extension}';
+                                          recordedBytes = clip.bytes;
+                                          recordedLocalPath = clip.filePath;
+                                          selectedSfx = null;
+                                        }
+                                      });
+                                    } else {
+                                      await _voicePlayer.stop();
+                                      await _recorder.startRecording();
+                                      setSheetState(() =>
+                                          recording = _recorder.isRecording);
+                                    }
+                                  } finally {
+                                    busy = false;
                                   }
                                 },
                                 child: Text(recording ? 'Stop' : 'Record'),
@@ -392,6 +625,19 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
     });
   }
 
+  void _updateTextPosition(String textId, Offset delta, Size canvasSize) {
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
+    final idx = _textOverlays.indexWhere((t) => t.id == textId);
+    if (idx < 0) return;
+    final current = _textOverlays[idx];
+    setState(() {
+      _textOverlays[idx] = current.copyWith(
+        x: current.x + delta.dx / canvasSize.width,
+        y: current.y + delta.dy / canvasSize.height,
+      );
+    });
+  }
+
   Future<void> _savePhotoCard() async {
     if (_saving) return;
     await _voicePlayer.stop();
@@ -405,7 +651,12 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
         crop: _crop,
         hotspots: _hotspots,
         stickers: _stickers,
+        photoFilter: _photoFilter,
+        doodles: _doodles,
+        textOverlays: _textOverlays,
         peekabooEnabled: _peekabooEnabled,
+        voiceLabelFile: _voiceLabelFile,
+        clearVoiceLabel: _voiceLabelFile == null,
       );
       final saved = await widget.repository.saveCard(
         manifest: finalManifest,
@@ -433,11 +684,35 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
     }
   }
 
+  Widget _buildFilteredPhoto() {
+    final baseImage = RotatedBox(
+      quarterTurns: _crop.normalizedQuarterTurns,
+      child: Image.memory(
+        widget.media.bytes,
+        fit: _crop.fitMode == 'contain' ? BoxFit.contain : BoxFit.cover,
+        errorBuilder: (_, _, _) => const Center(
+          child: Icon(Icons.photo_rounded, size: 64, color: Colors.white38),
+        ),
+      ),
+    );
+    final preset = _kPhotoFilters.firstWhere(
+      (f) => f.id == _photoFilter,
+      orElse: () => _kPhotoFilters.first,
+    );
+    if (preset.matrix == null) return baseImage;
+    return ColorFiltered(
+      colorFilter: ColorFilter.matrix(preset.matrix!),
+      child: baseImage,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final selectedSticker = _selectedStickerId == null
         ? null
         : _stickers.where((s) => s.id == _selectedStickerId).firstOrNull;
+    final hasPhotoVoice = _voiceLabelFile != null &&
+        (_audioFiles[_voiceLabelFile!]?.isNotEmpty ?? false);
 
     return PopScope(
       onPopInvokedWithResult: (_, _) {
@@ -468,14 +743,14 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                         ),
                       )
                     : const Icon(Icons.check_rounded, size: 18),
-                label: const Text('Save Card'),
+                label: const Text('Post Photo'),
               ),
             ),
           ],
         ),
         body: Column(
           children: [
-            // Interactive 9:16 Photo Canvas
+            // Live 9:16 Photo Preview Canvas
             Expanded(
               child: Center(
                 child: Padding(
@@ -493,59 +768,82 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                           child: GestureDetector(
                             key: const ValueKey('photo-studio-canvas'),
                             onTapUp: (d) => _onCanvasTapUp(d, canvasSize),
+                            onPanStart: _activeTool == _PhotoToolTab.drawText
+                                ? (d) => _onDoodleStart(d, canvasSize)
+                                : null,
+                            onPanUpdate: _activeTool == _PhotoToolTab.drawText
+                                ? (d) => _onDoodleUpdate(d, canvasSize)
+                                : null,
+                            onPanEnd: _activeTool == _PhotoToolTab.drawText
+                                ? _onDoodleEnd
+                                : null,
                             child: Container(
                               color: const Color(0xFF1E293B),
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  // Photo with crop/fit & 90° rotation
-                                  RotatedBox(
-                                    quarterTurns: _crop.normalizedQuarterTurns,
-                                    child: Image.memory(
-                                      widget.media.bytes,
-                                      fit: _crop.fitMode == 'contain'
-                                          ? BoxFit.contain
-                                          : BoxFit.cover,
-                                      errorBuilder: (_, _, _) => const Center(
-                                        child: Icon(
-                                          Icons.photo_rounded,
-                                          size: 64,
-                                          color: Colors.white38,
-                                        ),
+                                  // 1. Live photo + crop/rotate + color filter
+                                  _buildFilteredPhoto(),
+
+                                  // 2. Live 3x3 framing grid during Crop/Rotate
+                                  if (_activeTool == _PhotoToolTab.crop)
+                                    IgnorePointer(
+                                      key: const ValueKey('photo-crop-grid'),
+                                      child: CustomPaint(
+                                        painter: _CropGridPainter(),
+                                      ),
+                                    ),
+
+                                  // 3. Live doodles layer
+                                  IgnorePointer(
+                                    child: CustomPaint(
+                                      painter: _DoodleCanvasPainter(
+                                        strokes: _doodles,
+                                        activePoints: _activeDoodlePoints,
+                                        activeColorHex: _doodleColorHex,
                                       ),
                                     ),
                                   ),
 
-                                  // Peekaboo preview banner when enabled
+                                  // 4. Live Peekaboo clouds preview
                                   if (_peekabooEnabled)
                                     IgnorePointer(
-                                      child: Container(
-                                        color: const Color(0x55BAE6FD),
-                                        alignment: Alignment.topCenter,
-                                        padding: const EdgeInsets.only(top: 12),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF0284C7),
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: const Text(
-                                            '☁️ Peekaboo Clouds ON',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 12,
+                                      key: const ValueKey(
+                                        'photo-peekaboo-preview',
+                                      ),
+                                      child: CustomPaint(
+                                        painter: _PeekabooCloudsPreviewPainter(),
+                                        child: Align(
+                                          alignment: Alignment.topCenter,
+                                          child: Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 12),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 6,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF0284C7),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: const Text(
+                                                '☁️ Peekaboo Clouds ON',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
 
-                                  // Draggable Stickers
+                                  // 5. Draggable Stickers
                                   ..._stickers.map((s) {
                                     final isSelected =
                                         s.id == _selectedStickerId;
@@ -587,7 +885,65 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                     );
                                   }),
 
-                                  // Glowing Tap-Zone Hotspots
+                                  // 6. Draggable live Text Overlays
+                                  ..._textOverlays.map((t) {
+                                    final isSelected = t.id == _selectedTextId;
+                                    return Positioned(
+                                      left: (t.x * canvasSize.width - 70)
+                                          .clamp(4.0, canvasSize.width - 40),
+                                      top: (t.y * canvasSize.height - 20)
+                                          .clamp(4.0, canvasSize.height - 30),
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          setState(
+                                              () => _selectedTextId = t.id);
+                                          unawaited(
+                                              _editTextOverlay(existing: t));
+                                        },
+                                        onPanUpdate: (d) => _updateTextPosition(
+                                          t.id,
+                                          d.delta,
+                                          canvasSize,
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black38,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: isSelected
+                                                ? Border.all(
+                                                    color: Colors.amber,
+                                                    width: 2,
+                                                  )
+                                                : null,
+                                          ),
+                                          child: Text(
+                                            t.text,
+                                            style: TextStyle(
+                                              color: _parseHexColor(
+                                                t.colorHex,
+                                                fallback: Colors.white,
+                                              ),
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w800,
+                                              shadows: const [
+                                                Shadow(
+                                                  color: Colors.black87,
+                                                  blurRadius: 4,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }),
+
+                                  // 7. Glowing Tap-Zone Hotspots
                                   ..._hotspots.map((h) {
                                     final diameter =
                                         (h.radius * 2 * canvasSize.shortestSide)
@@ -595,8 +951,10 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                     final sfx =
                                         StudioAudioLibrary.findSfx(h.sfxId);
                                     return Positioned(
-                                      left: h.x * canvasSize.width - diameter / 2,
-                                      top: h.y * canvasSize.height - diameter / 2,
+                                      left:
+                                          h.x * canvasSize.width - diameter / 2,
+                                      top: h.y * canvasSize.height -
+                                          diameter / 2,
                                       child: GestureDetector(
                                         key: ValueKey('hotspot-ring-${h.id}'),
                                         onTap: () =>
@@ -623,7 +981,8 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                             h.audioFile != null
                                                 ? '🎙️'
                                                 : (sfx?.emoji ?? '🔊'),
-                                            style: const TextStyle(fontSize: 20),
+                                            style:
+                                                const TextStyle(fontSize: 20),
                                           ),
                                         ),
                                       ),
@@ -653,69 +1012,107 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Peekaboo Reveal toggle row
+                    // Peekaboo Reveal + Photo Voice Greeting row
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Row(
-                          children: [
-                            Text('☁️', style: TextStyle(fontSize: 18)),
-                            SizedBox(width: 8),
-                            Text(
-                              'Peekaboo Reveal',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        const Text('☁️', style: TextStyle(fontSize: 16)),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Peekaboo',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         Switch(
                           key: const ValueKey('photo-peekaboo-switch'),
                           value: _peekabooEnabled,
-                          onChanged: (v) => setState(() => _peekabooEnabled = v),
+                          onChanged: (v) =>
+                              setState(() => _peekabooEnabled = v),
+                        ),
+                        const Spacer(),
+                        if (hasPhotoVoice && !_recordingPhotoVoice)
+                          IconButton(
+                            key: const ValueKey('photo-studio-voice-play-btn'),
+                            tooltip: 'Play voice greeting',
+                            onPressed: _playPhotoVoiceGreeting,
+                            icon: const Icon(
+                              Icons.play_circle_fill_rounded,
+                              color: Colors.amber,
+                            ),
+                          ),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('photo-studio-voice-record-btn'),
+                          onPressed: _togglePhotoVoiceRecording,
+                          icon: Icon(
+                            _recordingPhotoVoice
+                                ? Icons.stop_rounded
+                                : Icons.mic_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _recordingPhotoVoice
+                                ? 'Stop'
+                                : (hasPhotoVoice ? 'Re-record' : 'Voice'),
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 6),
-                    // Tool switcher
-                    SegmentedButton<_PhotoToolTab>(
-                      style: ButtonStyle(
-                        foregroundColor: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? const Color(0xFF0F172A)
-                              : Colors.white,
-                        ),
-                      ),
-                      segments: const [
-                        ButtonSegment(
-                          value: _PhotoToolTab.hotspots,
-                          icon: Icon(Icons.touch_app_rounded, size: 18),
-                          label: Text('Tap-Zones'),
-                        ),
-                        ButtonSegment(
-                          value: _PhotoToolTab.stickers,
-                          icon: Icon(Icons.emoji_emotions_rounded, size: 18),
-                          label: Text('Stickers'),
-                        ),
-                        ButtonSegment(
-                          value: _PhotoToolTab.crop,
-                          icon: Icon(Icons.crop_rotate_rounded, size: 18),
-                          label: Text('Crop/Rotate'),
-                        ),
+                    // Compact wrapping tool strip so all 5 tools stay visible
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final tool in [
+                          (
+                            tab: _PhotoToolTab.hotspots,
+                            icon: Icons.touch_app_rounded,
+                            label: 'Tap-Zones',
+                          ),
+                          (
+                            tab: _PhotoToolTab.stickers,
+                            icon: Icons.emoji_emotions_rounded,
+                            label: 'Stickers',
+                          ),
+                          (
+                            tab: _PhotoToolTab.filters,
+                            icon: Icons.auto_fix_high_rounded,
+                            label: 'Filters',
+                          ),
+                          (
+                            tab: _PhotoToolTab.drawText,
+                            icon: Icons.draw_rounded,
+                            label: 'Draw & Text',
+                          ),
+                          (
+                            tab: _PhotoToolTab.crop,
+                            icon: Icons.crop_rotate_rounded,
+                            label: 'Crop/Rotate',
+                          ),
+                        ])
+                          ChoiceChip(
+                            avatar: Icon(tool.icon, size: 15),
+                            label: Text(tool.label),
+                            visualDensity: VisualDensity.compact,
+                            selected: _activeTool == tool.tab,
+                            onSelected: (_) =>
+                                setState(() => _activeTool = tool.tab),
+                          ),
                       ],
-                      selected: {_activeTool},
-                      onSelectionChanged: (s) =>
-                          setState(() => _activeTool = s.first),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
 
                     if (_activeTool == _PhotoToolTab.hotspots)
                       Text(
                         _hotspots.isEmpty
                             ? 'Tap anywhere on the photo to drop a glowing sound hotspot!'
                             : '${_hotspots.length} tap-zone(s) placed. Tap photo to add more, or tap a ring to edit.',
-                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
                         textAlign: TextAlign.center,
                       )
                     else if (_activeTool == _PhotoToolTab.stickers)
@@ -724,7 +1121,8 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
-                              children: StudioAudioLibrary.stickers.map((preset) {
+                              children:
+                                  StudioAudioLibrary.stickers.map((preset) {
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 8),
                                   child: ActionChip(
@@ -756,8 +1154,8 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                       );
                                       if (idx >= 0) {
                                         setState(() {
-                                          _stickers[idx] =
-                                              _stickers[idx].copyWith(scale: v);
+                                          _stickers[idx] = _stickers[idx]
+                                              .copyWith(scale: v);
                                         });
                                       }
                                     },
@@ -777,6 +1175,91 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                 ),
                               ],
                             ),
+                        ],
+                      )
+                    else if (_activeTool == _PhotoToolTab.filters)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: _kPhotoFilters.map((preset) {
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                key: ValueKey('photo-filter-${preset.id}'),
+                                label: Text(preset.label),
+                                selected: _photoFilter == preset.id,
+                                onSelected: (_) =>
+                                    setState(() => _photoFilter = preset.id),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      )
+                    else if (_activeTool == _PhotoToolTab.drawText)
+                      Column(
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              ..._kDoodlePalette.map((hex) {
+                                final selected = _doodleColorHex == hex;
+                                return InkWell(
+                                  onTap: () =>
+                                      setState(() => _doodleColorHex = hex),
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: _parseHexColor(hex),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: selected
+                                            ? Colors.white
+                                            : Colors.white24,
+                                        width: selected ? 3 : 1,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }),
+                              ActionChip(
+                                key: const ValueKey('photo-add-text-btn'),
+                                avatar: const Icon(Icons.title_rounded, size: 16),
+                                label: const Text('Add Text'),
+                                onPressed: () => unawaited(_editTextOverlay()),
+                              ),
+                              IconButton(
+                                key: const ValueKey('photo-doodle-undo-btn'),
+                                tooltip: 'Undo stroke',
+                                onPressed: _doodles.isEmpty
+                                    ? null
+                                    : () => setState(() => _doodles.removeLast()),
+                                icon: const Icon(
+                                  Icons.undo_rounded,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey('photo-doodle-clear-btn'),
+                                tooltip: 'Clear doodles',
+                                onPressed: _doodles.isEmpty
+                                    ? null
+                                    : () => setState(() => _doodles.clear()),
+                                icon: const Icon(
+                                  Icons.layers_clear_rounded,
+                                  color: Colors.redAccent,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Draw directly on the photo above, or tap Add Text.',
+                            style: TextStyle(color: Colors.white70, fontSize: 12),
+                          ),
                         ],
                       )
                     else
@@ -805,7 +1288,9 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                             }),
                             icon: const Icon(Icons.aspect_ratio_rounded),
                             label: Text(
-                              _crop.fitMode == 'cover' ? '9:16 Fill' : '9:16 Fit',
+                              _crop.fitMode == 'cover'
+                                  ? '9:16 Fill'
+                                  : '9:16 Fit',
                             ),
                           ),
                         ],
@@ -817,6 +1302,222 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CropGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 1;
+    canvas.drawLine(
+      Offset(size.width / 3, 0),
+      Offset(size.width / 3, size.height),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(size.width * 2 / 3, 0),
+      Offset(size.width * 2 / 3, size.height),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(0, size.height / 3),
+      Offset(size.width, size.height / 3),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(0, size.height * 2 / 3),
+      Offset(size.width, size.height * 2 / 3),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _DoodleCanvasPainter extends CustomPainter {
+  _DoodleCanvasPainter({
+    required this.strokes,
+    required this.activePoints,
+    required this.activeColorHex,
+  });
+
+  final List<PhotoDoodleStroke> strokes;
+  final List<({double x, double y})> activePoints;
+  final String activeColorHex;
+
+  void _drawStroke(
+    Canvas canvas,
+    Size size,
+    List<({double x, double y})> pts,
+    Color color,
+    double width,
+  ) {
+    if (pts.isEmpty) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    if (pts.length == 1) {
+      canvas.drawCircle(
+        Offset(pts.first.x * size.width, pts.first.y * size.height),
+        width / 2,
+        paint..style = PaintingStyle.fill,
+      );
+      return;
+    }
+    final path = Path()
+      ..moveTo(pts.first.x * size.width, pts.first.y * size.height);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].x * size.width, pts[i].y * size.height);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in strokes) {
+      _drawStroke(
+        canvas,
+        size,
+        s.points,
+        _parseHexColor(s.colorHex),
+        s.strokeWidth,
+      );
+    }
+    if (activePoints.isNotEmpty) {
+      _drawStroke(
+        canvas,
+        size,
+        activePoints,
+        _parseHexColor(activeColorHex),
+        6.0,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DoodleCanvasPainter oldDelegate) => true;
+}
+
+class _PeekabooCloudsPreviewPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bgPaint = Paint()..color = const Color(0x66BAE6FD);
+    canvas.drawRect(Offset.zero & size, bgPaint);
+    final cloudPaint = Paint()..color = const Color(0xB8FFFFFF);
+    for (var i = 0; i < 10; i++) {
+      final cx = (((i * 37) % 100) / 100.0) * size.width;
+      final cy = (((i * 29 + 12) % 100) / 100.0) * size.height;
+      final r = 24.0 + (i % 3) * 14.0;
+      canvas.drawCircle(Offset(cx, cy), r, cloudPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _TextOverlayDialog extends StatefulWidget {
+  const _TextOverlayDialog({
+    required this.existing,
+    required this.initialColorHex,
+  });
+
+  final PhotoTextOverlay? existing;
+  final String initialColorHex;
+
+  @override
+  State<_TextOverlayDialog> createState() => _TextOverlayDialogState();
+}
+
+class _TextOverlayDialogState extends State<_TextOverlayDialog> {
+  late final TextEditingController _ctrl;
+  late String _colorHex;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.existing?.text ?? '');
+    _colorHex = widget.initialColorHex;
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'Add Text Label' : 'Edit Text Label'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            key: const ValueKey('photo-text-input'),
+            controller: _ctrl,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Caption text',
+              hintText: 'e.g. Grandma’s Garden!',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: _kDoodlePalette.map((hex) {
+              final selected = _colorHex == hex;
+              return InkWell(
+                onTap: () => setState(() => _colorHex = hex),
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: _parseHexColor(hex),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected ? Colors.black : Colors.black26,
+                      width: selected ? 3 : 1,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+      actions: [
+        if (widget.existing != null)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(
+              (action: 'delete', text: '', colorHex: _colorHex),
+            ),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Color(0xFFDC2626)),
+            ),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('photo-text-save-btn'),
+          onPressed: () => Navigator.of(context).pop(
+            (action: 'save', text: _ctrl.text.trim(), colorHex: _colorHex),
+          ),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

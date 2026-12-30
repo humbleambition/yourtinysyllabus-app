@@ -285,7 +285,7 @@ class GoogleDriveFamilyCloudProvider
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw HttpExceptionWithStatus(
         res.statusCode,
-        'Could not share "${folder.folderName}" with $normalizedEmail (${res.statusCode}). You can still copy or send the fallback invite link.',
+        'Could not share "${folder.folderName}" with $normalizedEmail (${res.statusCode}). Please check the email and try again.',
       );
     }
     final decoded = jsonDecode(res.body) as Map<String, dynamic>;

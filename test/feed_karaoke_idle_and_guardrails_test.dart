@@ -933,45 +933,42 @@ void main() {
           MaterialApp(
             home: StatefulBuilder(
               builder: (context, setState) => FamilyCloudScreen(
-                settings: settings,
+                settings: settings.copyWith(
+                  familyCloudConfig: settings.familyCloudConfig.copyWith(
+                    enabled: true,
+                    childFolders: {
+                      'kid_leo': const ChildCloudFolderLink(
+                        profileId: 'kid_leo',
+                        childName: 'Leo',
+                        provider: FamilyCloudProviderType.googleDrive,
+                        folderId: 'folder_leo_123',
+                        folderName: 'YourTinySyllabus - Leo',
+                        folderShareUrl:
+                            'https://drive.google.com/drive/folders/folder_leo_123',
+                      ),
+                    },
+                  ),
+                ),
                 onSettingsChanged: (updated) =>
                     setState(() => settings = updated),
               ),
             ),
           ),
         );
-
-        final linkFinder = find.byKey(
-          const ValueKey('link-child-folder-kid_leo'),
-        );
-        await tester.scrollUntilVisible(
-          linkFinder,
-          300,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.ensureVisible(linkFinder);
-        await tester.pumpAndSettle();
-        await tester.tap(linkFinder);
         await tester.pumpAndSettle();
 
-        await tester.enterText(
-          find.byKey(const ValueKey('child-folder-url-kid_leo')),
-          'https://drive.google.com/drive/folders/folder_leo_123',
-        );
-        await tester.tap(
-          find.byKey(const ValueKey('save-child-folder-kid_leo')),
-        );
-        await tester.pumpAndSettle();
-
-        expect(settings.familyCloudConfig.childFolders['kid_leo'], isNotNull);
-        expect(
-          settings.familyCloudConfig.childFolders['kid_leo']!.folderId,
-          'folder_leo_123',
-        );
+        // Manual Google Drive link-paste flows are removed.
+        expect(find.text('Copy Fallback Link'), findsNothing);
+        expect(find.text('Invite by Email'), findsNothing);
 
         // Unlink button removes child folder mapping cleanly.
         final unlinkFinder = find.byKey(
           const ValueKey('unlink-child-folder-kid_leo'),
+        );
+        await tester.scrollUntilVisible(
+          unlinkFinder,
+          300,
+          scrollable: find.byType(Scrollable).first,
         );
         await tester.ensureVisible(unlinkFinder);
         await tester.pumpAndSettle();

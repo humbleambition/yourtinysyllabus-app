@@ -43,6 +43,7 @@ import 'services/suggestion_service.dart';
 import 'storage/app_state_store.dart';
 import 'storage/offline_storage_manager.dart';
 import 'storage/parent_studio_repository.dart';
+import 'studio/studio_media_services.dart';
 import 'ui/gate/goodnight_screen.dart';
 import 'ui/gate/parent_gate.dart';
 import 'ui/gate/parent_gate_guard.dart';
@@ -359,6 +360,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         format: card.graduationKey,
         url: url,
         estimatedDurationSec: card.estimatedDurationSec,
+        showZhuyin: profile.showZhuyin,
         transitionRole: role,
         transitionCategory: category,
         transitionStepIndex: decision.windDownStepIndex,
@@ -497,6 +499,10 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
 
     _voicePlayer = VoicePlayer();
     _engine = PresentationEngine(sameCardCooldown: 20);
+    StudioAudioSessionCoordinator.beforeRecord = () async {
+      await _voicePlayer.stop();
+      await _feedController?.pauseAllAudio();
+    };
     _stateStore = widget.stateStore ?? AppStateStore();
     _suggestionService = widget.suggestionService ?? SuggestionService();
     if (widget.googleOAuthService != null) {
@@ -1224,6 +1230,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         format: p.card.graduationKey,
         url: url,
         estimatedDurationSec: p.card.estimatedDurationSec,
+        showZhuyin: profile.showZhuyin,
         transitionRole: p.card.transitionRole,
         transitionCategory: p.card.transitionCategory,
       );
@@ -1673,6 +1680,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           _idleState = KidIdleState.active;
         });
         unawaited(_wakeLock.markCardActive());
+        unawaited(_feedController?.resumeActiveCard());
         return;
       }
 
@@ -1723,6 +1731,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       );
       if (mounted) {
         unawaited(_wakeLock.markCardActive());
+        unawaited(_feedController?.resumeActiveCard());
       }
     } finally {
       // Leaving the Parent Zone ends the clearance, unless the device was just
@@ -1732,12 +1741,16 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _parentGateInProgress = false;
       if (mounted) {
         _syncIdleMonitor();
+        if (!_settings.showsParentZoneHome && !_goodnightActive) {
+          unawaited(_feedController?.resumeActiveCard());
+        }
       }
     }
   }
 
   @override
   void dispose() {
+    StudioAudioSessionCoordinator.beforeRecord = null;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_shareIntakeSub?.cancel());
     if (_ownsShareIntake) {
@@ -1784,6 +1797,14 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       _syncRemoteTimerPoll();
       if (_settings.onboardingCompleted && !_goodnightActive) {
         unawaited(_wakeLock.onAppResumed());
+      }
+      if (_ready &&
+          _settings.onboardingCompleted &&
+          !_goodnightActive &&
+          !_pushedParentZoneOpen &&
+          !_settings.showsParentZoneHome &&
+          !_settings.contributorMode) {
+        unawaited(_feedController?.resumeActiveCard());
       }
       if (_settings.familyCloudConfig.isConfigured &&
           !_settings.contributorMode) {

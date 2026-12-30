@@ -237,20 +237,125 @@ class LocalCardServer {
 
   static const String _hideLibraryLangSwitcherStyle =
       '<style data-yts-app-chrome="hide-lang-switcher">'
-      '.yts-langs,.yts-top .yts-langs{display:none!important;visibility:hidden!important;pointer-events:none!important;}'
+      '.yts-langs,.yts-top .yts-langs,.yts-zy,.yts-top .yts-zy{display:none!important;visibility:hidden!important;pointer-events:none!important;}'
+      '.zy-on .is-zh ruby{display:inline-flex!important;flex-direction:column-reverse!important;align-items:center!important;vertical-align:bottom!important;line-height:1.05!important;}'
+      '.zy-on .is-zh ruby rt,[data-yts-zhuyin="1"] .is-zh ruby rt{display:block!important;visibility:visible!important;font-size:calc(var(--u) * 10);line-height:1.15;text-align:center;white-space:nowrap;}'
+      '.yts-frame:not(.zy-on) .is-zh rt,[data-yts-zhuyin="0"] rt{display:none!important;}'
+      '.yts-replay{z-index:6!important;touch-action:manipulation!important;box-shadow:0 0 0 calc(var(--u) * 4) rgba(255,255,255,0.92),0 0 0 calc(var(--u) * 8) rgba(255,122,61,0.35),0 calc(var(--u) * 6) 0 rgba(0,0,0,0.22)!important;}'
+      '.yts-replay::after{content:"Replay";position:absolute;bottom:calc(var(--u) * -20);left:50%;transform:translateX(-50%);background:rgba(27,24,48,0.88);color:#fff;font-size:calc(var(--u) * 10);font-weight:800;line-height:1;padding:calc(var(--u) * 3) calc(var(--u) * 7);border-radius:999px;white-space:nowrap;pointer-events:none;}'
       '</style>';
 
-  /// Hides the card's Review-App language switcher when served inside the kid
-  /// app's library feed, without modifying ZIP files or their SHA-256 hashes.
+  static const String _runtimeAudioZhuyinGuardScript =
+      '<script data-yts-app-chrome="runtime-audio-zhuyin-guard">'
+      '(function(){'
+      'if(window.__ytsRuntimeGuardInstalled)return;'
+      'window.__ytsRuntimeGuardInstalled=true;'
+      'var ctxSet=window.__ytsAudioContexts=window.__ytsAudioContexts||new Set();'
+      'function wrapAC(name){'
+      'var Orig=window[name];'
+      'if(typeof Orig!=="function"||Orig.__ytsWrapped)return;'
+      'var Wrapped=function(){'
+      'var inst=arguments.length?new Orig(arguments[0]):new Orig();'
+      'try{ctxSet.add(inst);inst.addEventListener&&inst.addEventListener("statechange",function(){'
+      'if((inst.state==="suspended"||inst.state==="interrupted")&&window.__ytsWantAudioRunning){'
+      'try{inst.resume().catch(function(){});}catch(_){}'
+      '}});}catch(_){}'
+      'return inst;'
+      '};'
+      'Wrapped.prototype=Orig.prototype;'
+      'try{Object.setPrototypeOf(Wrapped,Orig);}catch(_){}'
+      'Wrapped.__ytsWrapped=true;'
+      'window[name]=Wrapped;'
+      '}'
+      'wrapAC("AudioContext");'
+      'wrapAC("webkitAudioContext");'
+      'window.__ytsWantAudioRunning=false;'
+      'window.__ytsUserInteracted=false;'
+      'window.__ytsStartedInactive=false;'
+      'window.addEventListener("pointerdown",function(e){'
+      'window.__ytsUserInteracted=true;'
+      'var t=e&&e.target;'
+      'if(t&&typeof t.closest==="function"&&t.closest(".yts-replay")){'
+      'e.stopPropagation();'
+      'if(window.__ytsResumeAllAudio)window.__ytsResumeAllAudio();'
+      '}'
+      '},{capture:true,passive:true});'
+      'window.__ytsResumeAllAudio=function(){'
+      'window.__ytsWantAudioRunning=true;'
+      'var jobs=[];'
+      'try{ctxSet.forEach(function(c){'
+      'if(c&&(c.state==="suspended"||c.state==="interrupted")&&typeof c.resume==="function"){'
+      'jobs.push(Promise.resolve(c.resume()).catch(function(){}));'
+      '}'
+      '});}catch(_){}'
+      'try{if(window.YTS&&window.YTS.sfx&&typeof window.YTS.sfx.unlock==="function"){window.YTS.sfx.unlock();}}catch(_){}'
+      'return Promise.all(jobs);'
+      '};'
+      'window.__ytsSyncZhuyin=function(enabled){'
+      'var on=!!enabled;'
+      'try{localStorage.setItem("yts.zhuyin",on?"1":"0");}catch(_){}'
+      'try{document.documentElement.dataset.ytsZhuyin=on?"1":"0";}catch(_){}'
+      'var applyDom=function(){'
+      'var frame=document.querySelector(".yts-frame");'
+      'if(frame){'
+      'var isZh=document.documentElement.lang==="zh-TW"||!!frame.querySelector(".is-zh");'
+      'frame.classList.toggle("zy-on",on&&isZh);'
+      '}'
+      '};'
+      'applyDom();'
+      'try{'
+      'var origin=(location.origin&&location.origin!=="null")?location.origin:"*";'
+      'window.postMessage({__ytsCmd:true,cmd:"zhuyin",value:on},origin);'
+      '}catch(_){}'
+      'setTimeout(applyDom,60);'
+      '};'
+      'window.__ytsActivateCard=function(opts){'
+      'var fresh=!!(opts&&opts.freshEntry);'
+      'var origin=(location.origin&&location.origin!=="null")?location.origin:"*";'
+      'return window.__ytsResumeAllAudio().then(function(){'
+      'if(fresh&&window.__ytsStartedInactive&&!window.__ytsUserInteracted&&window.YTS&&typeof window.YTS.replay==="function"){'
+      'window.__ytsStartedInactive=false;'
+      'try{window.YTS.replay();return;}catch(_){}'
+      '}'
+      'window.__ytsStartedInactive=false;'
+      'try{if(window.ytsOnActive)window.ytsOnActive();}catch(_){}'
+      'try{window.postMessage({__ytsCmd:true,cmd:"play"},origin);}catch(_){}'
+      'try{document.querySelectorAll("audio,video").forEach(function(m){'
+      'if(m.paused&&!m.ended&&typeof m.play==="function"){m.play().catch(function(){});}'
+      '});}catch(_){}'
+      '});'
+      '};'
+      'window.__ytsResumeCard=function(){'
+      'return window.__ytsActivateCard({freshEntry:false});'
+      '};'
+      'try{'
+      'var qs=new URLSearchParams(location.search);'
+      'var zyParam=qs.get("zhuyin");'
+      'if(zyParam==="0"||zyParam==="1"){'
+      'document.documentElement.dataset.ytsZhuyin=zyParam;'
+      'try{localStorage.setItem("yts.zhuyin",zyParam);}catch(_){}'
+      '}else if(qs.get("lang")==="zh-TW"){'
+      'document.documentElement.dataset.ytsZhuyin="1";'
+      '}'
+      '}catch(_){}'
+      '})();'
+      '</script>';
+
+  /// Hides the card's Review-App language switcher and injects WKWebView-safe
+  /// Zhuyin ruby CSS, distinct replay button styling, and AudioContext resume
+  /// helpers when served inside the kid app's library feed, without modifying
+  /// ZIP files or their SHA-256 hashes.
   static Uint8List injectLibraryCardChrome(Uint8List bytes) {
     final html = utf8.decode(bytes, allowMalformed: true);
     if (html.contains('data-yts-app-chrome="hide-lang-switcher"')) {
       return bytes;
     }
+    const injection =
+        '$_hideLibraryLangSwitcherStyle$_runtimeAudioZhuyinGuardScript';
     final headClose = RegExp(r'</head>', caseSensitive: false).firstMatch(html);
     final patched = headClose != null
-        ? '${html.substring(0, headClose.start)}$_hideLibraryLangSwitcherStyle${html.substring(headClose.start)}'
-        : '$_hideLibraryLangSwitcherStyle$html';
+        ? '${html.substring(0, headClose.start)}$injection${html.substring(headClose.start)}'
+        : '$injection$html';
     return Uint8List.fromList(utf8.encode(patched));
   }
 

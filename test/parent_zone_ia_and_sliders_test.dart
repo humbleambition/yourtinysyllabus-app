@@ -175,33 +175,26 @@ void main() {
           findsOneWidget,
         );
 
-        // Family Cloud Sync & Invite Contributors live in Controls.
+        // Collapsed into ONE Family Cloud Sync entry tile (no nested invite/join tiles).
         final cloudTile =
             find.byKey(const ValueKey('controls-family-cloud-tile'));
         await tester.scrollUntilVisible(cloudTile, 300, scrollable: scroll);
-        final inviteBtn =
-            find.byKey(const ValueKey('controls-invite-contributors-btn'));
-        await tester.scrollUntilVisible(inviteBtn, 300, scrollable: scroll);
-        await tester.ensureVisible(inviteBtn);
+        await tester.ensureVisible(cloudTile);
         await tester.pumpAndSettle();
         expect(cloudTile, findsOneWidget);
-        expect(inviteBtn, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('controls-invite-contributors-btn')),
+          findsNothing,
+        );
         expect(
           find.byKey(const ValueKey('controls-join-contributor-btn')),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(contributorJoinOpened, isFalse);
 
-        await tester.tap(inviteBtn);
+        await tester.tap(cloudTile);
         await tester.pump();
         expect(familyCloudOpened, isTrue);
-
-        final joinBtn =
-            find.byKey(const ValueKey('controls-join-contributor-btn'));
-        await tester.ensureVisible(joinBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(joinBtn);
-        await tester.pump();
-        expect(contributorJoinOpened, isTrue);
 
         // About & Compliance moved into Controls.
         final aboutHeader = find.text('About & Compliance');

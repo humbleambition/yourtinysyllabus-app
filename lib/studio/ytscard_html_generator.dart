@@ -315,6 +315,28 @@ class YtsCardHtmlGenerator {
     z-index: 20; max-width: 84%; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  #voice-pill {
+    position: absolute; bottom: 24px; right: 18px;
+    background: rgba(234, 88, 12, 0.94); color: #fff;
+    border: 3px solid rgba(255, 255, 255, 0.92);
+    border-radius: 999px; padding: 10px 16px;
+    font-size: 15px; font-weight: 800; cursor: pointer;
+    z-index: 24; display: none;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  }
+  #doodles-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 10;
+  }
+  #text-layer {
+    position: absolute; inset: 0; pointer-events: none; z-index: 14;
+  }
+  .text-overlay {
+    position: absolute; transform: translate(-50%, -50%);
+    font-weight: 800; text-align: center; white-space: pre-wrap;
+    max-width: 84%; padding: 4px 10px; border-radius: 10px;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
+  }
   #stickers-layer, #hotspots-layer {
     position: absolute; inset: 0; pointer-events: none;
   }
@@ -374,9 +396,12 @@ class YtsCardHtmlGenerator {
   <div id="photo-wrap">
     <img id="photo" alt="$escapedTitle" />
   </div>
+  <canvas id="doodles-canvas"></canvas>
   <div id="title-pill" style="display:none"></div>
   <div id="stickers-layer"></div>
+  <div id="text-layer"></div>
   <div id="hotspots-layer"></div>
+  <button id="voice-pill" type="button" aria-label="Play voice greeting">🔊 Listen</button>
   <canvas id="peekaboo-canvas" style="display:none"></canvas>
   <div id="peekaboo-hint" style="display:none">Rub the clouds for Peekaboo!</div>
 </div>
@@ -386,8 +411,11 @@ class YtsCardHtmlGenerator {
 
   const stageEl = document.getElementById('stage');
   const photoEl = document.getElementById('photo');
+  const doodlesCanvas = document.getElementById('doodles-canvas');
   const titlePill = document.getElementById('title-pill');
+  const voicePill = document.getElementById('voice-pill');
   const stickersLayer = document.getElementById('stickers-layer');
+  const textLayer = document.getElementById('text-layer');
   const hotspotsLayer = document.getElementById('hotspots-layer');
   const activeAudios = new Set();
   const activeVoiceSources = new Set();
@@ -493,6 +521,50 @@ class YtsCardHtmlGenerator {
   }
   updatePhotoTransform();
 
+  // Apply photo filter preset
+  const FILTER_CSS = {
+    none: 'none',
+    warm: 'sepia(0.28) saturate(1.22) brightness(1.04)',
+    bright: 'brightness(1.16) contrast(1.06) saturate(1.12)',
+    pastel: 'saturate(0.86) brightness(1.10) contrast(0.92)',
+    bw: 'grayscale(1) contrast(1.12)',
+  };
+  photoEl.style.filter = FILTER_CSS[CONFIG.photo_filter || 'none'] || 'none';
+
+  // Render doodles in normalized stage coordinates
+  function drawDoodles() {
+    const strokes = CONFIG.doodles || [];
+    if (!doodlesCanvas || strokes.length === 0) return;
+    const rect = stageEl.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const w = doodlesCanvas.width = Math.max(1, Math.round(rect.width * dpr));
+    const h = doodlesCanvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const dc = doodlesCanvas.getContext('2d');
+    dc.clearRect(0, 0, w, h);
+    dc.lineCap = 'round';
+    dc.lineJoin = 'round';
+    strokes.forEach((stroke) => {
+      const pts = stroke.points || [];
+      if (pts.length === 0) return;
+      dc.strokeStyle = stroke.color_hex || '#FACC15';
+      dc.fillStyle = stroke.color_hex || '#FACC15';
+      dc.lineWidth = Math.max(2, (stroke.stroke_width || 6) * dpr);
+      if (pts.length === 1) {
+        dc.beginPath();
+        dc.arc(pts[0].x * w, pts[0].y * h, dc.lineWidth / 2, 0, Math.PI * 2);
+        dc.fill();
+        return;
+      }
+      dc.beginPath();
+      dc.moveTo(pts[0].x * w, pts[0].y * h);
+      for (let i = 1; i < pts.length; i++) {
+        dc.lineTo(pts[i].x * w, pts[i].y * h);
+      }
+      dc.stroke();
+    });
+  }
+  drawDoodles();
+
   if (CONFIG.title && CONFIG.title.trim().length > 0) {
     titlePill.textContent = CONFIG.title;
     titlePill.style.display = 'block';
@@ -504,6 +576,29 @@ class YtsCardHtmlGenerator {
       });
     }
   }
+
+  // Always expose a tap-to-hear voice button when a photo voice clip exists,
+  // even when the title is blank.
+  if (CONFIG.voice_label_file) {
+    voicePill.style.display = 'inline-flex';
+    voicePill.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      postBridge('interaction');
+      playClip(CONFIG.voice_label_file);
+    });
+  }
+
+  // Render text overlays
+  (CONFIG.text_overlays || []).forEach((t) => {
+    const el = document.createElement('div');
+    el.className = 'text-overlay';
+    el.textContent = t.text || '';
+    el.style.left = (t.x * 100) + '%';
+    el.style.top = (t.y * 100) + '%';
+    el.style.color = t.color_hex || '#FFFFFF';
+    el.style.fontSize = (t.font_size || 24) + 'px';
+    textLayer.appendChild(el);
+  });
 
   // Render stickers
   (CONFIG.stickers || []).forEach((s) => {
@@ -704,10 +799,23 @@ class YtsCardHtmlGenerator {
       }, 550);
     }
 
+    let rubFailSafe = null;
+    function armRubFailSafe() {
+      if (rubFailSafe) clearTimeout(rubFailSafe);
+      rubFailSafe = setTimeout(endRub, 4000);
+    }
+    function endRub() {
+      if (rubFailSafe) { clearTimeout(rubFailSafe); rubFailSafe = null; }
+      if (!rubbing) return;
+      rubbing = false;
+      lastNorm = null;
+      postBridge('unlock_swipe');
+    }
     canvas.addEventListener('pointerdown', (e) => {
       if (revealed) return;
       rubbing = true;
       lastNorm = null;
+      armRubFailSafe();
       AudioEngine.ensureCtx();
       postBridge('interaction');
       postBridge('lock_swipe');
@@ -716,19 +824,21 @@ class YtsCardHtmlGenerator {
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!rubbing || revealed) return;
+      armRubFailSafe();
       eraseAt(e.clientX, e.clientY, false);
     });
-    function endRub() {
-      if (!rubbing) return;
-      rubbing = false;
-      lastNorm = null;
-      postBridge('unlock_swipe');
-    }
     canvas.addEventListener('pointerup', endRub);
     canvas.addEventListener('pointercancel', endRub);
+    canvas.addEventListener('lostpointercapture', endRub);
+    window.addEventListener('blur', endRub);
+    window.addEventListener('pagehide', endRub);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) endRub();
+    });
 
     const handleLayoutSync = () => {
       updatePhotoTransform();
+      drawDoodles();
       layoutHotspots();
       if (!revealed) drawClouds();
     };
@@ -744,6 +854,7 @@ class YtsCardHtmlGenerator {
   } else {
     const handlePhotoLayout = () => {
       updatePhotoTransform();
+      drawDoodles();
       layoutHotspots();
     };
     window.addEventListener('resize', handlePhotoLayout);
