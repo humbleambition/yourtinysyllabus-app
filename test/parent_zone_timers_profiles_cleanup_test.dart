@@ -8,6 +8,7 @@ import 'package:your_tiny_syllabus/core/profile_targeting.dart';
 import 'package:your_tiny_syllabus/core/transition_timer_engine.dart';
 import 'package:your_tiny_syllabus/models/app_settings.dart';
 import 'package:your_tiny_syllabus/models/kid_profile.dart';
+import 'package:your_tiny_syllabus/models/taxonomy.dart';
 import 'package:your_tiny_syllabus/models/transition_timer_models.dart';
 import 'package:your_tiny_syllabus/services/family_cloud/family_cloud_models.dart';
 import 'package:your_tiny_syllabus/ui/onboarding/onboarding_flow.dart';
@@ -522,7 +523,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('topics-select-all-btn')));
       await tester.pumpAndSettle();
-      expect(profile.enabledTopics, containsAll(KidProfile.defaultTopics));
+      expect(profile.enabledTopics, containsAll(PackTaxonomy.allTopicIds));
     });
 
     testWidgets('2+ children: shows per-child topic tickers and language selector chips', (tester) async {

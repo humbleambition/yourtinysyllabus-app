@@ -71,7 +71,15 @@ class InteractiveDragGuard {
     String? mechanic,
     String? format,
     String? topic,
+    List<String> interactiveGestures = const [],
   }) {
+    if (interactiveGestures.isNotEmpty) {
+      if (interactiveGestures.any(
+        (g) => g.trim().isNotEmpty && g.trim().toLowerCase() != 'tap_only',
+      )) {
+        return true;
+      }
+    }
     final m = mechanic?.trim().toLowerCase() ?? '';
     if (m.isNotEmpty && interactiveMechanics.contains(m)) {
       return true;
@@ -113,6 +121,7 @@ class FeedCardItem {
     this.topic = 'general',
     this.mechanic,
     this.format,
+    this.interactiveGestures = const [],
     this.estimatedDurationSec = 60,
     this.showZhuyin = true,
     this.transitionRole,
@@ -129,6 +138,7 @@ class FeedCardItem {
   final String topic;
   final String? mechanic;
   final String? format;
+  final List<String> interactiveGestures;
   final int estimatedDurationSec;
   final bool showZhuyin;
   final TransitionCardRole? transitionRole;
@@ -144,6 +154,7 @@ class FeedCardItem {
         mechanic: mechanic,
         format: format,
         topic: topic,
+        interactiveGestures: interactiveGestures,
       );
 
   String get cacheKey => isBuiltInTransitionFallback
@@ -264,6 +275,11 @@ class WebViewCardPool {
           var origShowReplay = window.YTS.showReplay;
           window.YTS.showReplay = function(on, o) {
             var res = origShowReplay.apply(this, arguments);
+            document.querySelectorAll('.yts-replay').forEach(function(el) {
+              el.hidden = true;
+              el.style.display = 'none';
+              el.style.visibility = 'hidden';
+            });
             if (on === true && window.YtsBridge && window.YtsBridge.postMessage) {
               var cid = (typeof window.YTS.cardId === 'function' && window.YTS.cardId()) || '';
               window.YtsBridge.postMessage(JSON.stringify({ type: 'complete', cardId: cid }));
@@ -271,6 +287,11 @@ class WebViewCardPool {
             return res;
           };
         }
+        document.querySelectorAll('.yts-replay').forEach(function(el) {
+          el.hidden = true;
+          el.style.display = 'none';
+          el.style.visibility = 'hidden';
+        });
         if (!window.__ytsLangSwitcherRemoved) {
           window.__ytsLangSwitcherRemoved = true;
           document.querySelectorAll('.yts-langs').forEach(function(el) {
@@ -467,7 +488,7 @@ class WebViewCardPool {
               window.__ytsSyncZhuyin(${slot.showZhuyin ? 'true' : 'false'});
             }
             if (window.__ytsActivateCard) {
-              window.__ytsActivateCard({ freshEntry: ${freshEntry ? 'true' : 'false'} });
+              window.__ytsActivateCard({ freshEntry: ${freshEntry ? 'true' : 'false'}, reenter: true });
             } else {
               if (window.ytsOnActive) { window.ytsOnActive(); }
               var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
@@ -557,10 +578,61 @@ class WebViewCardPool {
     }
   }
 
+  /// Pauses or resumes audio, motion, and card interactions on the active
+  /// slot only, using our GainNode mute guard (no raw `AudioContext.suspend`).
+  Future<void> setActiveCardPaused(bool paused) async {
+    if (!paused) {
+      await _ensureNativePlaybackSession();
+    }
+    final slot = _slots[_activeIndex % slotCount];
+    if (slot.boundPageIndex != _activeIndex) return;
+    final flag = paused ? 'true' : 'false';
+    final js = '''
+      (function() {
+        if (window.__ytsSetCardPaused) {
+          window.__ytsSetCardPaused($flag);
+        } else {
+          window.dispatchEvent(new CustomEvent($paused ? 'yts:pause' : 'yts:resume'));
+          if ($flag) {
+            if (window.ytsOnInactive) { window.ytsOnInactive(); }
+            document.querySelectorAll('audio, video').forEach(function(m) {
+              try { m.pause(); } catch (_) {}
+            });
+          } else {
+            if (window.ytsOnActive) { window.ytsOnActive(); }
+          }
+          var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';
+          window.postMessage({ __ytsCmd: true, cmd: ${paused ? "'pause'" : "'play'"} }, origin);
+        }
+      })();
+    ''';
+    try {
+      await slot.controller.runJavaScript(js);
+    } catch (_) {}
+  }
+
+  /// Force-clears any in-card JS pointer/drag swipe hold on the active slot.
+  Future<void> forceUnlockActiveCard() async {
+    final slot = _slots[_activeIndex % slotCount];
+    if (slot.boundPageIndex != _activeIndex) return;
+    const js = '''
+      (function() {
+        if (window.__ytsForceUnlock) { window.__ytsForceUnlock(); }
+      })();
+    ''';
+    try {
+      await slot.controller.runJavaScript(js);
+    } catch (_) {}
+  }
+
   /// Pauses all HTML5 audio / WebAudio across pooled cards when app backgrounds.
   Future<void> pauseAllAudio() async {
     const pauseJs = '''
       (function() {
+        if (window.__ytsSetCardPaused) {
+          window.__ytsSetCardPaused(true);
+          return;
+        }
         window.dispatchEvent(new CustomEvent('yts:pause'));
         if (window.ytsOnInactive) { window.ytsOnInactive(); }
         var origin = (location.origin && location.origin !== 'null') ? location.origin : '*';

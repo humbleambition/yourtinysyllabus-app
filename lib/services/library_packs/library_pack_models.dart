@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import '../../models/taxonomy.dart';
 import '../../models/transition_timer_models.dart';
 import 'card_recalls.dart';
 import 'pack_checks.dart';
@@ -64,6 +65,7 @@ class LibraryPackIndex {
     this.recalls = const [],
     this.graduationPolicy,
     this.ladderMap,
+    this.taxonomy,
   });
 
   final int schemaVersion;
@@ -81,6 +83,10 @@ class LibraryPackIndex {
   /// Optional `-v2` versioned `ladder_map` (`card_id -> rung_id`).
   final PackLadderMap? ladderMap;
 
+  /// Optional `-v2` two-axis taxonomy block (`topics[]` + `game_types[]` and
+  /// `/packs/tiles/` animated WebP / static poster metadata).
+  final PackTaxonomy? taxonomy;
+
   /// Refuses (throws) an index that is not a version 1 pack list, so an error
   /// page or a wrong file is never read as "no packs".
   factory LibraryPackIndex.fromJson(Map<String, dynamic> json) {
@@ -96,6 +102,7 @@ class LibraryPackIndex {
       graduationPolicy:
           PackGraduationPolicy.tryFromJson(json['graduation_policy']),
       ladderMap: PackLadderMap.tryFromJson(json['ladder_map']),
+      taxonomy: PackTaxonomy.tryFromJson(json['taxonomy']),
     );
   }
 }
@@ -310,6 +317,10 @@ class PackCardDescriptor {
     this.ageSource,
     this.mechanic,
     this.family,
+    this.topics = const [],
+    this.gameTypes = const [],
+    this.primaryTopic,
+    this.interactiveGestures = const [],
     this.graduationKey,
     this.formatVersion,
     this.transitionCategory,
@@ -346,6 +357,10 @@ class PackCardDescriptor {
   final String? ageSource;
   final String? mechanic;
   final String? family;
+  final List<String> topics;
+  final List<String> gameTypes;
+  final String? primaryTopic;
+  final List<String> interactiveGestures;
   final String? graduationKey;
   final int? formatVersion;
   final TransitionCategory? transitionCategory;
@@ -382,6 +397,10 @@ class PackCardDescriptor {
         ageSource: ageSource,
         mechanic: mechanic,
         family: family,
+        topics: topics,
+        gameTypes: gameTypes,
+        primaryTopic: primaryTopic,
+        interactiveGestures: interactiveGestures,
         graduationKey: graduationKey,
         formatVersion: formatVersion,
         transitionCategory: transitionCategory,
@@ -389,6 +408,18 @@ class PackCardDescriptor {
         transitionRole: transitionRole,
         excludeFromNormalFeed: excludeFromNormalFeed,
       );
+
+  static List<String> _parseStringList(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final entry in raw) {
+      final value = entry?.toString().trim() ?? '';
+      if (value.isNotEmpty && !out.contains(value)) {
+        out.add(value);
+      }
+    }
+    return out;
+  }
 
   static String validateSafeCardId(String id) {
     final clean = id.trim();
@@ -426,6 +457,10 @@ class PackCardDescriptor {
       ageSource: ageSource,
       mechanic: mechanic,
       family: family,
+      topics: topics,
+      gameTypes: gameTypes,
+      primaryTopic: primaryTopic,
+      interactiveGestures: interactiveGestures,
       graduationKey: graduationKey,
       formatVersion: formatVersion,
       transitionCategory: transitionCategory,
@@ -484,6 +519,13 @@ class PackCardDescriptor {
       ageSource: clean(json['age_source']),
       mechanic: clean(json['mechanic']),
       family: clean(json['family']),
+      topics: _parseStringList(json['topics']),
+      gameTypes: _parseStringList(json['game_types'] ?? json['gameTypes']),
+      primaryTopic: clean(json['primary_topic'] ?? json['primaryTopic']) ??
+          _parseStringList(json['topics']).firstOrNull,
+      interactiveGestures: _parseStringList(
+        json['interactive_gestures'] ?? json['interactiveGestures'],
+      ),
       graduationKey: clean(json['graduation_key'] ?? json['format']),
       formatVersion: (json['format_version'] as num?)?.toInt(),
       estimatedSeconds: transitionMeta.estimatedDurationSec ??

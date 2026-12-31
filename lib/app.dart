@@ -21,6 +21,7 @@ import 'models/app_settings.dart';
 import 'models/kid_profile.dart';
 import 'models/learning_card.dart';
 import 'models/parent_studio_card.dart';
+import 'models/taxonomy.dart';
 import 'models/transition_timer_models.dart';
 import 'player/card_feed_view.dart';
 import 'player/local_card_server.dart';
@@ -151,6 +152,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
   bool _goodnightActive = false;
   KidIdleState _idleState = KidIdleState.active;
   String? _selectedTopicFilter;
+  String? _selectedGameTypeFilter;
 
   AppSettings _settings = const AppSettings();
   List<ParentStudioCardManifest> _parentStudioCards = const [];
@@ -680,7 +682,8 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     if (_settings.showsParentZoneHome) return false;
     final showTopicPicker =
         _settings.startOnMode == StartOnMode.topicPicker &&
-            _selectedTopicFilter == null;
+            _selectedTopicFilter == null &&
+            _selectedGameTypeFilter == null;
     if (showTopicPicker) return false;
     return true;
   }
@@ -1168,7 +1171,38 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         for (final c in _buildCatalog())
           if (c.source != CardSourceBucket.parentStudio && c.topic.isNotEmpty)
             c.topic,
+        for (final c in _buildCatalog())
+          if (c.source != CardSourceBucket.parentStudio) ...c.topics,
       };
+
+  ({Map<String, int> topics, Map<String, int> gameTypes})
+      _pickerCountsForProfile(KidProfile profile) {
+    final taxonomy = _libraryPackManager?.taxonomy ?? PackTaxonomy.defaults;
+    final catalog = _buildCatalog();
+    final topicCounts = <String, int>{
+      for (final t in taxonomy.topics) t.id: 0,
+    };
+    final gameCounts = <String, int>{
+      for (final g in taxonomy.gameTypes) g.id: 0,
+    };
+    final childAge = profile.ageInYears(_now());
+    for (final card in catalog) {
+      if (!card.isEligibleForFeed || card.isExcludedFromNormalFeed) continue;
+      if (card.source == CardSourceBucket.parentStudio) continue;
+      if (!card.suitsAge(childAge)) continue;
+      for (final t in topicCounts.keys) {
+        if (card.matchesTopic(t)) {
+          topicCounts[t] = (topicCounts[t] ?? 0) + 1;
+        }
+      }
+      for (final g in card.gameTypes) {
+        if (gameCounts.containsKey(g)) {
+          gameCounts[g] = (gameCounts[g] ?? 0) + 1;
+        }
+      }
+    }
+    return (topics: topicCounts, gameTypes: gameCounts);
+  }
 
   List<LearningCard> _buildCatalog() {
     final byId = <String, LearningCard>{};
@@ -1228,6 +1262,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
         topic: p.card.topic,
         mechanic: p.card.mechanic,
         format: p.card.graduationKey,
+        interactiveGestures: p.card.interactiveGestures,
         url: url,
         estimatedDurationSec: p.card.estimatedDurationSec,
         showZhuyin: profile.showZhuyin,
@@ -1262,6 +1297,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       catalog: catalog,
       count: 30,
       topicFilter: _selectedTopicFilter,
+      gameTypeFilter: _selectedGameTypeFilter,
       familyPlaybackSettings: _settings.familyPlaybackSettings,
       pendingLadderRungs:
           _libraryPackManager?.shippedLadderRungsFor(profile) ?? const {},
@@ -1335,6 +1371,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       catalog: catalog,
       count: 20,
       topicFilter: _selectedTopicFilter,
+      gameTypeFilter: _selectedGameTypeFilter,
       familyPlaybackSettings: _settings.familyPlaybackSettings,
       pendingLadderRungs:
           _libraryPackManager?.shippedLadderRungsFor(virtualProfile) ?? const {},
@@ -1397,6 +1434,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
       if (leavesParentHome) {
         // A fresh visit: the Topic Picker again, if that is the start screen.
         _selectedTopicFilter = null;
+        _selectedGameTypeFilter = null;
         _goodnightActive = false;
         _activeTransitionCutoff = TransitionTargetStatus.inactive;
         _idleState = KidIdleState.active;
@@ -1474,6 +1512,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
     final fromParentHome = _settings.showsParentZoneHome;
     if (childChanged && !fromParentHome) {
       _selectedTopicFilter = null;
+      _selectedGameTypeFilter = null;
     }
     if (childChanged || fromParentHome) {
       _updateSettings(
@@ -1903,7 +1942,13 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
           final activeProfile = _settings.activeProfile!;
           final showTopicPicker =
               _settings.startOnMode == StartOnMode.topicPicker &&
-                  _selectedTopicFilter == null;
+                  _selectedTopicFilter == null &&
+                  _selectedGameTypeFilter == null;
+          final activeTaxonomy =
+              _libraryPackManager?.taxonomy ?? PackTaxonomy.defaults;
+          final pickerCounts = showTopicPicker
+              ? _pickerCountsForProfile(activeProfile)
+              : null;
 
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle.light,
@@ -1930,9 +1975,30 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
                     else if (showTopicPicker)
                       TopicPickerView(
                         enabledTopics: activeProfile.enabledTopics,
+                        taxonomy: activeTaxonomy,
+                        languageCode:
+                            _primaryLanguageForProfile(activeProfile),
+                        showZhuyin: activeProfile.showZhuyin,
+                        resolveTileFiles: _libraryPackManager == null
+                            ? null
+                            : (item) =>
+                                _libraryPackManager!.tileCache.resolveTileFiles(
+                                  item,
+                                ),
+                        topicCardCounts: pickerCounts?.topics,
+                        gameTypeCardCounts: pickerCounts?.gameTypes,
                         onTopicSelected: (topic) {
                           setState(() {
                             _selectedTopicFilter = topic;
+                            _selectedGameTypeFilter = null;
+                            _rebuildFeedQueue();
+                          });
+                          _syncIdleMonitor();
+                        },
+                        onGameTypeSelected: (gameType) {
+                          setState(() {
+                            _selectedTopicFilter = null;
+                            _selectedGameTypeFilter = gameType;
                             _rebuildFeedQueue();
                           });
                           _syncIdleMonitor();
@@ -1940,6 +2006,27 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
                         onPlayAll: () {
                           setState(() {
                             _selectedTopicFilter = '';
+                            _selectedGameTypeFilter = '';
+                            _rebuildFeedQueue();
+                          });
+                          _syncIdleMonitor();
+                        },
+                      )
+                    else if (_feedItems.isEmpty &&
+                        ((_selectedTopicFilter ?? '').isNotEmpty ||
+                            (_selectedGameTypeFilter ?? '').isNotEmpty))
+                      _EmptyFilterFallback(
+                        onBackToTopics: () {
+                          setState(() {
+                            _selectedTopicFilter = null;
+                            _selectedGameTypeFilter = null;
+                          });
+                          _syncIdleMonitor();
+                        },
+                        onSurpriseMix: () {
+                          setState(() {
+                            _selectedTopicFilter = '';
+                            _selectedGameTypeFilter = '';
                             _rebuildFeedQueue();
                           });
                           _syncIdleMonitor();
@@ -1975,6 +2062,74 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _EmptyFilterFallback extends StatelessWidget {
+  const _EmptyFilterFallback({
+    required this.onBackToTopics,
+    required this.onSurpriseMix,
+  });
+
+  final VoidCallback onBackToTopics;
+  final VoidCallback onSurpriseMix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1E1B4B), Color(0xFF0F172A)],
+        ),
+      ),
+      padding: const EdgeInsets.all(28),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('✨', style: TextStyle(fontSize: 56)),
+            const SizedBox(height: 12),
+            const Text(
+              'Coming soon!',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 26,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: onSurpriseMix,
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFF1E1B4B),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              ),
+              child: const Text(
+                'Surprise Mix!',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: onBackToTopics,
+              child: const Text(
+                'Back to Topics',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

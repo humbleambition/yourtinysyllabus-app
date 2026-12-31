@@ -267,7 +267,7 @@ void main() {
   });
 
   group('2. Zhuyin injection & replay/audio chrome', () {
-    test('LocalCardServer injects WKWebView-safe Zhuyin ruby CSS, hides .yts-langs & .yts-zy, distinguishes replay button, and wraps AudioContext', () {
+    test('LocalCardServer injects WKWebView-safe Zhuyin ruby CSS, hides .yts-langs/.yts-zy/.yts-replay, adds pause freeze & GainNode mute guard without raw AudioContext.suspend', () {
       const sourceHtml =
           '<!doctype html><html><head><title>Card</title></head><body><div class="yts-frame"></div></body></html>';
       final patchedBytes = LocalCardServer.injectLibraryCardChrome(
@@ -280,8 +280,14 @@ void main() {
       expect(patched, contains('flex-direction:column-reverse'));
       expect(patched, contains('data-yts-zhuyin="1"'));
       expect(patched, contains('data-yts-zhuyin="0"'));
-      expect(patched, contains('.yts-replay::after'));
-      expect(patched, contains('content:"Replay"'));
+      expect(
+        patched,
+        contains('.yts-replay,.yts-frame .yts-replay{display:none!important;visibility:hidden!important;'),
+      );
+      expect(patched, isNot(contains('content:"Replay"')));
+      expect(patched, contains('__ytsSetCardPaused'));
+      expect(patched, contains('__ytsMasterGain'));
+      expect(patched, contains('yts-card-paused'));
       expect(patched, contains('__ytsResumeAllAudio'));
       expect(patched, contains('__ytsSyncZhuyin'));
       expect(patched, contains('__ytsActivateCard'));

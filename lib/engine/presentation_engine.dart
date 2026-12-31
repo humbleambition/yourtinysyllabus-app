@@ -87,6 +87,7 @@ class PresentationEngine {
     required List<LearningCard> catalog,
     int count = 30,
     String? topicFilter,
+    String? gameTypeFilter,
     DateTime? now,
     LibraryOrder libraryOrder = LibraryOrder.ageTuple,
     FamilyPlaybackSettings familyPlaybackSettings =
@@ -143,10 +144,18 @@ class PresentationEngine {
         if (!ladderGate.isUnlocked(card, profile, childAge)) continue;
       }
 
+      if (gameTypeFilter != null && gameTypeFilter.isNotEmpty) {
+        if (!card.matchesGameType(gameTypeFilter)) continue;
+      }
       if (topicFilter != null && topicFilter.isNotEmpty) {
-        if (card.topic != topicFilter) continue;
+        if (!card.matchesTopic(topicFilter)) continue;
+      } else if (gameTypeFilter == null || gameTypeFilter.isEmpty) {
+        if (card.source != CardSourceBucket.parentStudio &&
+            !card.isEnabledForTopics(profile.enabledTopics)) {
+          continue;
+        }
       } else if (card.source != CardSourceBucket.parentStudio &&
-          !profile.enabledTopics.contains(card.topic)) {
+          !card.isEnabledForTopics(profile.enabledTopics)) {
         continue;
       }
       if (_eligibleLanguagesForCard(card, profile).isEmpty) continue;

@@ -95,6 +95,11 @@ Security & privacy guarantees enforced by Caddy 2:
 ```text
 /home/jen/striatum/yourtinysyllabus/packs/
 ├── index.json
+├── tiles/
+│   ├── topic-<topic_id>.webp
+│   ├── topic-<topic_id>-poster.webp
+│   ├── game-<game_type_id>.webp
+│   └── game-<game_type_id>-poster.webp
 └── <pack_id>/
     ├── manifest.json
     └── cards/
@@ -153,6 +158,8 @@ Security & privacy guarantees enforced by Caddy 2:
 | `packs[].min_age` / `max_age` | integer | Yes | Target child age range (years). |
 | `packs[].min_app_version` | string | Yes | SemVer floor (`1.0.0`). |
 | `packs[].manifest_path` | string | Yes | Relative path (`<pack_id>/manifest.json`, no `..` or leading `/`). |
+| `taxonomy` | object | No | Two-axis taxonomy catalog (`schema_version: 1`, `legacy_topic_map`, `topics[]` [10 canonical topics], `game_types[]` [14 game types]) with localized `labels` (`en`, `zh-TW`, `es`), `zy` Zhuyin, `bg_color`, `accent_color`, `allow_empty`, `tile_animated`, `sha256`, `bytes`, `tile_poster`, `poster_sha256`, and `poster_bytes`. |
+| `packs[].exclude_from_normal_feed` | boolean | No | Set `true` for `lib_transition_v1` so transition cards stay isolated from the daytime feed while remaining available to the Transition Timer bank. |
 | `recalls` | array | No | The recall list; see 1.6b. Leave it out when nothing is recalled. |
 | `recalls[].card_id` | string | Yes | The card's id (`^[A-Za-z0-9_-]+$`). |
 | `recalls[].reason` | string | Yes | `safety`, `legal` or `coppa`. Nothing else. |
@@ -273,12 +280,20 @@ Security & privacy guarantees enforced by Caddy 2:
   - When not on Wi-Fi (and cellular downloads are off), `LibraryPackManager` makes **zero network calls** and `CardFeedView` smoothly cycles through locally cached Bucket 1 cards (plus Bucket 2 and bundled fallback cards).
 - **A card sent back after release** (state no longer `library`, or gone from the pack) is not downloaded again, but phones that already saved it keep playing it: A-REVOKE-1 in [guards.md](guards.md).
 
+### 1.5c Two-Axis Taxonomy, Animated Tiles & Transition Pack (`lib_transition_v1`)
+
+- **Card-level fields:** manifests may include `topics[]`, `game_types[]`, `primary_topic`, and `interactive_gestures[]` alongside the legacy `topic` and `family` fields (retained for backward compatibility in `pack_checks.dart`).
+- **Animated WebP + static poster tiles (`/packs/tiles/`):** `TaxonomyTileCache` downloads referenced `tile_poster` and `tile_animated` WebPs over the same Wi-Fi-only HTTPS pack sync, verifies RIFF/WEBP headers (`ANIM` chunk for animated tiles), exact byte count, and SHA-256 digest before atomic local caching, and refuses unsafe paths or mismatched hashes. `TopicPickerView` renders static posters first for instant paint and strictly static posters when reduced motion (`MediaQuery.disableAnimationsOf`) is enabled — zero per-tile WebViews.
+- **Empty future-ready slots (`allow_empty: true`):** slots such as `safety`, `dinosaurs`, `early_words`, and `play_instrument` render calmly with a localized "Soon" pill when 0 cards match instead of crashing.
+- **Transition Timer pack (`lib_transition_v1`):** packs/cards carrying `exclude_from_normal_feed: true` (or `transition_modes` / `transition_role`, with `transition` / `role` aliases and `estimated_duration_sec`) are excluded from the normal daytime feed and `unplayedCachedSeconds`, while remaining synced into the offline bank for `TransitionTimerEngine`.
+
 ### 1.6b Recall List (serious pulls only)
 
 Retiring a card is done by taking away its `library` state (above); saved copies keep playing. The recall list is the separate, rare case: a card that must stop playing on phones for a serious **safety, legal or COPPA** reason.
 
 - Add the card to `recalls` in `index.json` **and** take away its `library` state in the same export. `dart run tool/level_counts.dart <packs root>` refuses a list with an unknown reason, a missing or long note, a link in the note, a missing date, or a recalled card still listed as `library`.
 - On each phone, at its next sync: the card leaves the feed, is never downloaded again, and its saved copy is moved to a quarantine folder (not deleted). The parent sees a short note in the Parent Zone and can remove the saved copy there. The child sees nothing.
+- **Safety-swapped card ZIPs (e.g. `11-feathers-fur` / `12-animal-homes`):** when a recalled card is later republished with a new ZIP and SHA-256 (with `lifted: true`), the next Wi-Fi sync lifts the recall and performs an in-place SHA-256 replacement into Bucket 1 even when the offline bank minute/card quota is already full. While on recall (or off Wi-Fi with mobile data disabled), no download occurs and no recalled copy can be served.
 - Keep the entry in the list. A phone that has applied a recall keeps it even if the entry later disappears or the list breaks; the only way to end a recall is to republish the entry with `"lifted": true`.
 - A recall reaches a phone only when it next syncs: on Wi-Fi (or mobile data, if the parent allowed it), with downloads switched on, from this pack source. A phone that stays offline is not reached. There is no separate mobile-data path for the recall check (decided 2026-12-23).
 - To recall a whole series, list every episode.
@@ -295,6 +310,7 @@ Retiring a card is done by taking away its `library` state (above); saved copies
 | `libraryPacksCdnBaseUrl` | `--dart-define=YTS_PACKS_CDN_URL=...`, else empty | Optional CDN / object-storage folder that mirrors the pack folder. Used for card ZIPs only; if a ZIP fails there, the app takes it from beside the manifest. |
 
 - The two addresses have no field in the app: whoever controls the manifest decides what counts as `library`, so they are set by the build.
+- For production/device builds pointing directly at the live index, pass `--dart-define=YTS_PACKS_URL=https://yourtinysyllabus.app/packs/index.json` (the default `https://yourtinysyllabus.app/packs` also resolves automatically to `https://yourtinysyllabus.app/packs/index.json`).
 - Addresses must be public HTTPS, with no user name, query (so no signed URLs), fragment, `%` or `..`. Never put a key in them. Redirects are not followed.
 - `base_url` inside `index.json` is information only; the app never follows it.
 - Rules and tests: A-SOURCE-1 to 4 in [guards.md](guards.md).

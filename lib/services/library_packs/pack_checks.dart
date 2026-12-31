@@ -1,4 +1,5 @@
 import '../../models/learning_card.dart';
+import '../../models/taxonomy.dart';
 import 'card_recalls.dart';
 
 /// Allowed topics and `family -> topic` parity table matching
@@ -38,8 +39,11 @@ const Set<String> v2TransitionModes = {
 
 const Set<String> v2TransitionRoles = {'wind_down', 'goodbye'};
 
-/// Checks `-v2` index-level metadata (`graduation_policy.enabled == false` and
-/// `ladder_map.card_to_rung` safety).
+final RegExp _hexColorRe = RegExp(r'^#[0-9A-Fa-f]{6}$');
+final RegExp _hex64Re = RegExp(r'^[0-9a-fA-F]{64}$');
+
+/// Checks `-v2` index-level metadata (`graduation_policy.enabled == false`,
+/// `ladder_map.card_to_rung` safety, and optional two-axis `taxonomy` block).
 List<PackCheckProblem> checkIndexMetadata(Map<String, dynamic> indexJson) {
   final problems = <PackCheckProblem>[];
   final grad = indexJson['graduation_policy'];
@@ -78,11 +82,135 @@ List<PackCheckProblem> checkIndexMetadata(Map<String, dynamic> indexJson) {
       }
     }
   }
+  final taxonomy = indexJson['taxonomy'];
+  if (taxonomy != null) {
+    if (taxonomy is! Map) {
+      problems.add(const PackCheckProblem(
+        'index.json',
+        'taxonomy',
+        'must be an object',
+      ));
+    } else {
+      final ver = taxonomy['schema_version'];
+      if (ver != null && ver != 1) {
+        problems.add(PackCheckProblem(
+          'index.json',
+          'taxonomy',
+          'unsupported schema_version "$ver" (expected 1)',
+        ));
+      }
+      void checkAxis(String axisName, Object? rawItems) {
+        if (rawItems is! List || rawItems.isEmpty) {
+          problems.add(PackCheckProblem(
+            'index.json',
+            'taxonomy.$axisName',
+            'must be a non-empty list',
+          ));
+          return;
+        }
+        final seen = <String>{};
+        for (final entry in rawItems) {
+          if (entry is! Map) {
+            problems.add(PackCheckProblem(
+              'index.json',
+              'taxonomy.$axisName',
+              'entry must be an object',
+            ));
+            continue;
+          }
+          final id = (entry['id'] ?? '').toString().trim();
+          if (!TaxonomyItem.isValidId(id)) {
+            problems.add(PackCheckProblem(
+              'index.json',
+              'taxonomy.$axisName',
+              'invalid id "$id"',
+            ));
+            continue;
+          }
+          if (!seen.add(id)) {
+            problems.add(PackCheckProblem(
+              'index.json',
+              'taxonomy.$axisName:$id',
+              'duplicate id',
+            ));
+          }
+          final labels = entry['labels'];
+          if (labels is! Map) {
+            problems.add(PackCheckProblem(
+              'index.json',
+              'taxonomy.$axisName:$id',
+              'missing labels map',
+            ));
+          } else {
+            for (final lang in const ['en', 'zh-TW', 'es']) {
+              final text = labels[lang]?.toString().trim() ?? '';
+              if (text.isEmpty) {
+                problems.add(PackCheckProblem(
+                  'index.json',
+                  'taxonomy.$axisName:$id',
+                  'missing labels.$lang',
+                ));
+              }
+            }
+          }
+          for (final colorKey in const ['bg_color', 'accent_color']) {
+            final colorVal = (entry[colorKey] ?? '').toString().trim();
+            if (colorVal.isNotEmpty && !_hexColorRe.hasMatch(colorVal)) {
+              problems.add(PackCheckProblem(
+                'index.json',
+                'taxonomy.$axisName:$id',
+                'invalid $colorKey "$colorVal"',
+              ));
+            }
+          }
+          for (final pathKey in const ['tile_animated', 'tile_poster']) {
+            final rawPath = entry[pathKey];
+            if (rawPath != null && rawPath.toString().trim().isNotEmpty) {
+              if (!TaxonomyItem.isSafeTileRelativePath(rawPath.toString())) {
+                problems.add(PackCheckProblem(
+                  'index.json',
+                  'taxonomy.$axisName:$id',
+                  'unsafe $pathKey "${rawPath.toString()}"',
+                ));
+              }
+            }
+          }
+          for (final byteKey in const ['bytes', 'poster_bytes']) {
+            final rawBytes = entry[byteKey];
+            if (rawBytes != null && (rawBytes is! num || rawBytes < 0)) {
+              problems.add(PackCheckProblem(
+                'index.json',
+                'taxonomy.$axisName:$id',
+                'invalid $byteKey "$rawBytes"',
+              ));
+            }
+          }
+          for (final shaKey in const ['sha256', 'poster_sha256']) {
+            final rawSha = entry[shaKey];
+            if (rawSha != null && rawSha.toString().trim().isNotEmpty) {
+              if (!_hex64Re.hasMatch(rawSha.toString().trim())) {
+                problems.add(PackCheckProblem(
+                  'index.json',
+                  'taxonomy.$axisName:$id',
+                  'invalid $shaKey format',
+                ));
+              }
+            }
+          }
+        }
+      }
+
+      checkAxis('topics', taxonomy['topics']);
+      checkAxis('game_types', taxonomy['game_types']);
+    }
+  }
   return problems;
 }
 
-/// Checks `-v2` parity on a card: `family -> topic` mapping and transition
-/// metadata (`transition_modes`, `transition_role`, `exclude_from_normal_feed`).
+/// Checks `-v2` parity on a card: backward-compatible `family -> topic` mapping,
+/// optional two-axis `topics[]` / `game_types[]` / `primary_topic`, and
+/// transition metadata (`transition_modes`, `transition_role`,
+/// `exclude_from_normal_feed`).
 List<PackCheckProblem> checkV2PackParity(
   String packId,
   Map<String, dynamic> card,
@@ -103,6 +231,58 @@ List<PackCheckProblem> checkV2PackParity(
         id,
         'topic "$topic" disagrees with v2 family "$family" (expected "$expectedTopic")',
       ));
+    }
+  }
+
+  final rawTopics = card['topics'];
+  if (rawTopics != null) {
+    if (rawTopics is! List || rawTopics.isEmpty) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'topics must be a non-empty list',
+      ));
+    } else {
+      for (final t in rawTopics) {
+        if (t is! String || !PackTaxonomy.allTopicIds.contains(t)) {
+          problems.add(PackCheckProblem(
+            packId,
+            id,
+            'unknown taxonomy topic "$t" in topics[]',
+          ));
+        }
+      }
+      final primaryTopic = card['primary_topic']?.toString().trim();
+      if (primaryTopic != null &&
+          primaryTopic.isNotEmpty &&
+          rawTopics.first != primaryTopic) {
+        problems.add(PackCheckProblem(
+          packId,
+          id,
+          'primary_topic "$primaryTopic" differs from topics[0] "${rawTopics.first}"',
+        ));
+      }
+    }
+  }
+
+  final rawGameTypes = card['game_types'];
+  if (rawGameTypes != null) {
+    if (rawGameTypes is! List || rawGameTypes.isEmpty) {
+      problems.add(PackCheckProblem(
+        packId,
+        id,
+        'game_types must be a non-empty list',
+      ));
+    } else {
+      for (final g in rawGameTypes) {
+        if (g is! String || !PackTaxonomy.allGameTypeIds.contains(g)) {
+          problems.add(PackCheckProblem(
+            packId,
+            id,
+            'unknown taxonomy game_type "$g" in game_types[]',
+          ));
+        }
+      }
     }
   }
 

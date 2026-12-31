@@ -83,7 +83,7 @@ class LadderGate {
   static bool isReachable(LearningCard card, KidProfile profile) {
     if (profile.hiddenCardIds.contains(card.id)) return false;
     if (card.source != CardSourceBucket.parentStudio &&
-        !profile.enabledTopics.contains(card.topic)) {
+        !card.isEnabledForTopics(profile.enabledTopics)) {
       return false;
     }
     for (final lang in card.languages) {

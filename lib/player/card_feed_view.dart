@@ -39,7 +39,9 @@ class CardFeedView extends StatefulWidget {
     this.allowedServerPort,
     this.childName = '',
     this.swipeLockFailSafeDuration = const Duration(seconds: 5),
+    this.showPlaybackControls = true,
     this.onSwipeLockChanged,
+    this.onPauseChanged,
     this.debugBridgeStream,
     this.onCardViewed,
     this.onCardCompleted,
@@ -54,7 +56,9 @@ class CardFeedView extends StatefulWidget {
   final int? allowedServerPort;
   final String childName;
   final Duration swipeLockFailSafeDuration;
+  final bool showPlaybackControls;
   final void Function(bool locked)? onSwipeLockChanged;
+  final void Function(bool paused)? onPauseChanged;
   final Stream<({int pageIndex, CardBridgeMessage message})>? debugBridgeStream;
   final void Function(FeedCardItem item, int index)? onCardViewed;
   final void Function(FeedCardItem item)? onCardCompleted;
@@ -72,7 +76,11 @@ class CardFeedController {
   final _CardFeedViewState _state;
 
   bool get isSwipeLocked => _state._effectiveSwipeLocked;
+  bool get isPaused => _state._isPaused;
   void forceUnlockSwipe() => _state._forceUnlockSwipe();
+  Future<void> setPaused(bool paused) => _state._setPaused(paused);
+  Future<void> togglePause() => _state._setPaused(!_state._isPaused);
+  Future<void> advanceToNextCard() => _state._advanceToNextCard();
   Future<void> pauseAllAudio() => _state._pauseAllAudio();
   Future<void> notifyIdleState(String state) => _state._notifyIdleState(state);
   Future<void> resumeActiveCard() => _state._resumeActiveCard();
@@ -93,6 +101,7 @@ class _CardFeedViewState extends State<CardFeedView>
   int _currentIndex = 0;
   bool _bridgeSwipeLocked = false;
   bool _pointerSwipeLocked = false;
+  bool _isPaused = false;
 
   bool get _effectiveSwipeLocked => _bridgeSwipeLocked || _pointerSwipeLocked;
 
@@ -147,6 +156,7 @@ class _CardFeedViewState extends State<CardFeedView>
       final newItem = widget.items[safeIndex];
       if (oldItem?.cacheKey != newItem.cacheKey) {
         _forceUnlockSwipe(notify: false);
+        _isPaused = false;
       }
       if (safeIndex != _currentIndex && _pageController.hasClients) {
         _pageController.jumpToPage(safeIndex);
@@ -233,6 +243,45 @@ class _CardFeedViewState extends State<CardFeedView>
     _setSwipeLocks(bridge: false, pointer: false, notify: notify);
   }
 
+  Future<void> _setPaused(bool paused, {bool notify = true}) async {
+    if (_isPaused == paused) return;
+    if (mounted) {
+      setState(() => _isPaused = paused);
+    } else {
+      _isPaused = paused;
+    }
+    if (paused) {
+      _forceUnlockSwipe();
+    }
+    if (notify) {
+      widget.onPauseChanged?.call(paused);
+    }
+    if (paused) {
+      unawaited(widget.voicePlayer.stop());
+    }
+    await _pool?.setActiveCardPaused(paused);
+  }
+
+  Future<void> _advanceToNextCard() async {
+    widget.onUserActivity?.call();
+    _forceUnlockSwipe();
+    unawaited(_pool?.forceUnlockActiveCard());
+    if (_isPaused) {
+      unawaited(_setPaused(false));
+    }
+    final nextIndex = _currentIndex + 1;
+    if (nextIndex >= widget.items.length) return;
+    unawaited(widget.voicePlayer.stop());
+    if (!mounted) return;
+    if (_pageController.hasClients) {
+      await _pageController.animateToPage(
+        nextIndex,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   Future<void> _pauseAllAudio() async {
     _forceUnlockSwipe();
     await widget.voicePlayer.stop();
@@ -260,6 +309,7 @@ class _CardFeedViewState extends State<CardFeedView>
     }
     setState(() {
       _currentIndex = 0;
+      _isPaused = false;
     });
     if (widget.items.isNotEmpty) {
       unawaited(_pool?.syncWindow(0, widget.items));
@@ -369,11 +419,16 @@ class _CardFeedViewState extends State<CardFeedView>
   void _onPageChanged(int index) {
     widget.onUserActivity?.call();
     if (index == _currentIndex) return;
+    final wasPaused = _isPaused;
     unawaited(widget.voicePlayer.stop());
     _forceUnlockSwipe();
     setState(() {
       _currentIndex = index;
+      _isPaused = false;
     });
+    if (wasPaused) {
+      widget.onPauseChanged?.call(false);
+    }
     if (index >= 0 && index < widget.items.length) {
       widget.onCardViewed?.call(widget.items[index], index);
       unawaited(_pool?.syncWindow(index, widget.items));
@@ -397,53 +452,147 @@ class _CardFeedViewState extends State<CardFeedView>
       );
     }
 
-    return Listener(
-      key: _feedBoxKey,
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onFeedPointerDown,
-      onPointerMove: _onFeedPointerMove,
-      onPointerUp: _onFeedPointerEnd,
-      onPointerCancel: _onFeedPointerEnd,
-      child: PageView.builder(
-        controller: _pageController,
-        scrollDirection: Axis.vertical,
-        physics: _effectiveSwipeLocked
-            ? const NeverScrollableScrollPhysics()
-            : const PageScrollPhysics(),
-        itemCount: widget.items.length,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (context, index) {
-          final item = widget.items[index];
-          if (item.isBuiltInTransitionFallback) {
-            return BuiltInTransitionCard(
-              category:
-                  item.transitionCategory ?? TransitionCategory.generalBreak,
-              role: item.transitionRole ?? TransitionCardRole.windDown,
-              stepIndex: item.transitionStepIndex,
-              languageCode: item.languageCode,
-              childName: widget.childName,
-            );
-          }
-          final pool = _pool;
-          if (pool == null) {
-            // Headless test fallback when no WebView platform implementation is registered.
-            return _HeadlessCardFallback(item: item);
-          }
-          final controller = pool.controllerForPage(index);
-          return WebViewWidget(
-            key: ValueKey('webview-slot-${index % pool.slotCount}-page-$index'),
-            controller: controller,
-            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-              Factory<_ConditionalInteractiveGestureRecognizer>(
-                () => _ConditionalInteractiveGestureRecognizer(
-                  shouldClaimPointer: (event) =>
-                      _shouldClaimPointerAt(index, event.position),
+    final hasNextCard = _currentIndex + 1 < widget.items.length;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Listener(
+          key: _feedBoxKey,
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _onFeedPointerDown,
+          onPointerMove: _onFeedPointerMove,
+          onPointerUp: _onFeedPointerEnd,
+          onPointerCancel: _onFeedPointerEnd,
+          child: PageView.builder(
+            controller: _pageController,
+            scrollDirection: Axis.vertical,
+            physics: (_effectiveSwipeLocked && !_isPaused)
+                ? const NeverScrollableScrollPhysics()
+                : const PageScrollPhysics(),
+            itemCount: widget.items.length,
+            onPageChanged: _onPageChanged,
+            itemBuilder: (context, index) {
+              final item = widget.items[index];
+              final isFrozenPage = _isPaused && index == _currentIndex;
+              final Widget content;
+              if (item.isBuiltInTransitionFallback) {
+                content = BuiltInTransitionCard(
+                  category: item.transitionCategory ??
+                      TransitionCategory.generalBreak,
+                  role: item.transitionRole ?? TransitionCardRole.windDown,
+                  stepIndex: item.transitionStepIndex,
+                  languageCode: item.languageCode,
+                  childName: widget.childName,
+                );
+              } else {
+                final pool = _pool;
+                if (pool == null) {
+                  // Headless test fallback when no WebView platform implementation is registered.
+                  content = _HeadlessCardFallback(item: item);
+                } else {
+                  final controller = pool.controllerForPage(index);
+                  content = WebViewWidget(
+                    key: ValueKey(
+                        'webview-slot-${index % pool.slotCount}-page-$index'),
+                    controller: controller,
+                    gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                      Factory<_ConditionalInteractiveGestureRecognizer>(
+                        () => _ConditionalInteractiveGestureRecognizer(
+                          shouldClaimPointer: (event) =>
+                              _shouldClaimPointerAt(index, event.position),
+                        ),
+                      ),
+                    },
+                  );
+                }
+              }
+              return IgnorePointer(
+                key: ValueKey('kid-feed-card-touch-gate-$index'),
+                ignoring: isFrozenPage,
+                child: content,
+              );
+            },
+          ),
+        ),
+        if (widget.showPlaybackControls)
+          Positioned(
+            top: 12,
+            left: 12,
+            child: Semantics(
+              button: true,
+              label: _isPaused ? 'Play' : 'Pause',
+              child: Material(
+                color: const Color(0x660F172A),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const ValueKey('kid-feed-play-pause-btn'),
+                  onTap: () => unawaited(_setPaused(!_isPaused)),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(
+                      _isPaused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                      color: Colors.white.withValues(alpha: 0.9),
+                      size: 24,
+                    ),
+                  ),
                 ),
               ),
-            },
-          );
-        },
-      ),
+            ),
+          ),
+        if (widget.showPlaybackControls && hasNextCard)
+          Positioned(
+            right: 12,
+            bottom: 16,
+            child: Semantics(
+              button: true,
+              label: 'Next Card',
+              child: Material(
+                color: const Color(0x660F172A),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.25),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const ValueKey('kid-feed-next-card-btn'),
+                  onTap: () => unawaited(_advanceToNextCard()),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Next',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.88),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_downward_rounded,
+                          color: Colors.white.withValues(alpha: 0.88),
+                          size: 16,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

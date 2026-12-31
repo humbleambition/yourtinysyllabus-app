@@ -85,13 +85,24 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
   String? _selectedLanguageProfileId;
 
   static const Map<String, String> _topicLabels = {
+    'nature': 'Nature & Animals',
+    'how_things_work': 'How Things Work',
+    'everyday_life': 'Everyday Life',
+    'safety': 'Safety',
+    'math': 'Math & Numbers',
+    'reading_language': 'Reading & Words',
+    'social_feelings': 'Feelings & Friends',
+    'music_art': 'Music & Art',
+    'dinosaurs': 'Dinosaurs',
+    'early_words': 'Early Words',
+  };
+
+  static const Map<String, String> _legacyTopicLabels = {
     'colors': 'Colors',
     'animals': 'Animals',
     'numbers': 'Numbers & Counting',
     'motor_skills': 'Fine Motor & Drag Games',
-    'nature': 'Nature',
     'music': 'Music & Rhythm',
-    'safety': 'Safety & Everyday Skills',
   };
 
   List<KidProfile> get _effectiveProfiles {
@@ -152,7 +163,7 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
   }
 
   static String _formatTopicTitle(String key) {
-    final preset = _topicLabels[key];
+    final preset = _topicLabels[key] ?? _legacyTopicLabels[key];
     if (preset != null) return preset;
     return key
         .split(RegExp(r'[_\s-]+'))
@@ -162,12 +173,24 @@ class _ContentControlsTabState extends State<ContentControlsTab> {
   }
 
   List<String> _orderedTopics(List<KidProfile> profiles) {
+    final presentLegacy = <String>{
+      ...widget.availableTopics,
+      for (final p in profiles) ...p.enabledTopics,
+    }.where(_legacyTopicLabels.containsKey).toList()
+      ..sort();
     final extras = <String>{
       ...widget.availableTopics,
       for (final p in profiles) ...p.enabledTopics,
-    }.where((t) => t.trim().isNotEmpty && !_topicLabels.containsKey(t)).toList()
+    }
+        .where(
+          (t) =>
+              t.trim().isNotEmpty &&
+              !_topicLabels.containsKey(t) &&
+              !_legacyTopicLabels.containsKey(t),
+        )
+        .toList()
       ..sort();
-    return [..._topicLabels.keys, ...extras];
+    return [..._topicLabels.keys, ...presentLegacy, ...extras];
   }
 
   void _updateWeight(KidProfile profile, String lang, double value) {

@@ -55,13 +55,23 @@ class KidProfile {
   static const int maxRecentlySeen = 30;
 
   static const Set<String> defaultTopics = {
+    // Canonical -v2 topics (10)
+    'nature',
+    'how_things_work',
+    'everyday_life',
+    'safety',
+    'math',
+    'reading_language',
+    'social_feelings',
+    'music_art',
+    'dinosaurs',
+    'early_words',
+    // Legacy topic keys preserved for backward compatibility
     'colors',
     'animals',
     'numbers',
     'motor_skills',
-    'nature',
     'music',
-    'safety',
   };
 
   final String id;

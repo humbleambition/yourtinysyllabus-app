@@ -869,41 +869,53 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                                       ),
                                     ),
 
-                                  // 5. Draggable Stickers
+                                  // 5. Draggable Stickers (pass-through when Draw & Text is active)
                                   ..._stickers.map((s) {
+                                    final isDrawMode =
+                                        _activeTool == _PhotoToolTab.drawText;
                                     final isSelected =
-                                        s.id == _selectedStickerId;
+                                        !isDrawMode && s.id == _selectedStickerId;
                                     return Positioned(
                                       left: s.x * canvasSize.width - 28,
                                       top: s.y * canvasSize.height - 28,
-                                      child: GestureDetector(
-                                        onTap: () => setState(
-                                          () => _selectedStickerId = s.id,
+                                      child: IgnorePointer(
+                                        key: ValueKey(
+                                          'sticker-pointer-gate-${s.id}',
                                         ),
-                                        onPanUpdate: (d) =>
-                                            _updateStickerPosition(
-                                          s.id,
-                                          d.delta,
-                                          canvasSize,
-                                        ),
-                                        child: Container(
-                                          padding: const EdgeInsets.all(4),
-                                          decoration: isSelected
-                                              ? BoxDecoration(
-                                                  border: Border.all(
-                                                    color: Colors.amber,
-                                                    width: 2,
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(12),
-                                                )
-                                              : null,
-                                          child: Transform.scale(
-                                            scale: s.scale,
-                                            child: Text(
-                                              s.glyph,
-                                              style:
-                                                  const TextStyle(fontSize: 40),
+                                        ignoring: isDrawMode,
+                                        child: GestureDetector(
+                                          key: ValueKey('sticker-item-${s.id}'),
+                                          onTap: () => setState(
+                                            () => _selectedStickerId = s.id,
+                                          ),
+                                          onPanUpdate: (d) =>
+                                              _updateStickerPosition(
+                                            s.id,
+                                            d.delta,
+                                            canvasSize,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: isSelected
+                                                ? BoxDecoration(
+                                                    border: Border.all(
+                                                      color: Colors.amber,
+                                                      width: 2,
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      12,
+                                                    ),
+                                                  )
+                                                : null,
+                                            child: Transform.scale(
+                                              scale: s.scale,
+                                              child: Text(
+                                                s.glyph,
+                                                style: const TextStyle(
+                                                  fontSize: 40,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -1134,8 +1146,12 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                             label: Text(tool.label),
                             visualDensity: VisualDensity.compact,
                             selected: _activeTool == tool.tab,
-                            onSelected: (_) =>
-                                setState(() => _activeTool = tool.tab),
+                            onSelected: (_) => setState(() {
+                              _activeTool = tool.tab;
+                              if (tool.tab == _PhotoToolTab.drawText) {
+                                _selectedStickerId = null;
+                              }
+                            }),
                           ),
                       ],
                     ),

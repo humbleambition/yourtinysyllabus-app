@@ -1,3 +1,4 @@
+import 'taxonomy.dart';
 import 'transition_timer_models.dart';
 
 enum CardReviewStatus { draft, reviewed, archived }
@@ -38,6 +39,10 @@ class LearningCard {
     this.ageSource,
     this.mechanic,
     this.family,
+    this.topics = const [],
+    this.gameTypes = const [],
+    this.primaryTopic,
+    this.interactiveGestures = const [],
     this.graduationKey,
     this.formatVersion,
     this.transitionCategory,
@@ -108,6 +113,18 @@ class LearningCard {
   /// Format family (`family`: math, nature, read-en, ...). Library cards only.
   final String? family;
 
+  /// Two-axis `-v2` canonical topics (`topics[]`), e.g. `['how_things_work']`.
+  final List<String> topics;
+
+  /// Two-axis `-v2` canonical game types (`game_types[]`), e.g. `['memory']`.
+  final List<String> gameTypes;
+
+  /// Primary canonical topic (`primary_topic`, normally `topics.first`).
+  final String? primaryTopic;
+
+  /// Declared interactive gestures from `-v2` (`interactive_gestures[]`).
+  final List<String> interactiveGestures;
+
   /// Template the repeat cap counts by (`graduation_key`, the card's format).
   final String? graduationKey;
 
@@ -148,6 +165,68 @@ class LearningCard {
       estimatedSeconds > 0 ? estimatedSeconds : defaultEstimatedDurationSec;
 
   bool get hasLadderRung => ladderRungId != null && ladderRungId!.isNotEmpty;
+
+  /// Whether this card matches a single topic filter key (either canonical
+  /// `-v2` topic ID or legacy topic ID). When [topics] is populated, canonical
+  /// filters check ONLY [topics] so mechanical cards in `how_things_work` never
+  /// leak into `nature`.
+  bool matchesTopic(String filter) {
+    final clean = filter.trim();
+    if (clean.isEmpty) return true;
+    if (topics.isNotEmpty) {
+      if (PackTaxonomy.allTopicIds.contains(clean)) {
+        return topics.contains(clean);
+      }
+      if (topic == clean) return true;
+      final mapped = PackTaxonomy.defaultLegacyTopicMap[clean];
+      if (mapped != null) return topics.any(mapped.contains);
+      return false;
+    }
+    if (topic == clean || primaryTopic == clean) return true;
+    if (PackTaxonomy.allTopicIds.contains(clean)) {
+      if (family == 'machines') return clean == 'how_things_work';
+      final mapped = PackTaxonomy.defaultLegacyTopicMap[topic];
+      return mapped != null && mapped.contains(clean);
+    }
+    return false;
+  }
+
+  /// Whether this card matches a canonical `-v2` game type filter key.
+  bool matchesGameType(String gameTypeFilter) {
+    final clean = gameTypeFilter.trim();
+    if (clean.isEmpty) return true;
+    return gameTypes.contains(clean);
+  }
+
+  /// Whether the parent's [enabledTopics] set allows this card to play.
+  bool isEnabledForTopics(Set<String> enabledTopics) {
+    if (topics.isNotEmpty) {
+      if (topics.any(enabledTopics.contains)) return true;
+      // Backward compatibility for saved profiles that only contain legacy keys.
+      final hasAnyCanonicalToggle =
+          enabledTopics.any(PackTaxonomy.v2OnlyTopicIds.contains);
+      if (!hasAnyCanonicalToggle) {
+        if (enabledTopics.contains(topic)) return true;
+        final mappedLegacy = PackTaxonomy.defaultLegacyTopicMap[topic];
+        if (mappedLegacy != null && mappedLegacy.any(topics.contains)) {
+          return enabledTopics.contains(topic);
+        }
+      }
+      return false;
+    }
+    if (enabledTopics.contains(topic)) return true;
+    if (primaryTopic != null && enabledTopics.contains(primaryTopic)) {
+      return true;
+    }
+    if (family == 'machines' && enabledTopics.contains('how_things_work')) {
+      return true;
+    }
+    final mapped = PackTaxonomy.defaultLegacyTopicMap[topic];
+    if (mapped != null && mapped.any(enabledTopics.contains)) {
+      return true;
+    }
+    return false;
+  }
 
   /// The ages this card suits, ascending: [ageSet] when the card carries one,
   /// otherwise every year from [minAge] to [maxAge].
@@ -295,6 +374,11 @@ class LearningCard {
     if (ageSource != null) 'ageSource': ageSource,
     if (mechanic != null) 'mechanic': mechanic,
     if (family != null) 'family': family,
+    if (topics.isNotEmpty) 'topics': topics,
+    if (gameTypes.isNotEmpty) 'game_types': gameTypes,
+    if (primaryTopic != null) 'primary_topic': primaryTopic,
+    if (interactiveGestures.isNotEmpty)
+      'interactive_gestures': interactiveGestures,
     if (graduationKey != null) 'graduationKey': graduationKey,
     if (formatVersion != null) 'formatVersion': formatVersion,
     if (transitionCategory != null) 'transition': transitionCategory!.wireName,
@@ -374,6 +458,14 @@ class LearningCard {
       ageSource: (json['ageSource'] ?? json['age_source'])?.toString(),
       mechanic: _cleanString(json['mechanic']),
       family: _cleanString(json['family']),
+      topics: _cleanStringList(json['topics']),
+      gameTypes: _cleanStringList(json['game_types'] ?? json['gameTypes']),
+      primaryTopic:
+          _cleanString(json['primary_topic'] ?? json['primaryTopic']) ??
+              _cleanStringList(json['topics']).firstOrNull,
+      interactiveGestures: _cleanStringList(
+        json['interactive_gestures'] ?? json['interactiveGestures'],
+      ),
       graduationKey: _cleanString(
         json['graduationKey'] ?? json['graduation_key'] ?? json['format'],
       ),
@@ -431,6 +523,18 @@ class LearningCard {
     return (text == null || text.isEmpty) ? null : text;
   }
 
+  static List<String> _cleanStringList(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final item in raw) {
+      final cleaned = _cleanString(item);
+      if (cleaned != null && !out.contains(cleaned)) {
+        out.add(cleaned);
+      }
+    }
+    return out;
+  }
+
   /// Built-in 20 curated approved-library demo cards bundled in
   /// `assets/sample_cards/manifest.json` and `assets/sample_cards/cards/*.zip`.
   static const List<LearningCard> bundledSamples = [
@@ -447,6 +551,9 @@ class LearningCard {
       estimatedSeconds: 39,
       mechanic: 'tap',
       family: 'play',
+      topics: ['everyday_life', 'math'],
+      gameTypes: ['puzzle_action', 'counting'],
+      primaryTopic: 'everyday_life',
       graduationKey: 'launch',
       formatVersion: 2,
       status: CardReviewStatus.reviewed,
@@ -469,6 +576,9 @@ class LearningCard {
       estimatedSeconds: 44,
       mechanic: 'tap',
       family: 'nature',
+      topics: ['social_feelings', 'nature'],
+      gameTypes: ['facts_explainer'],
+      primaryTopic: 'social_feelings',
       graduationKey: 'why_chain',
       formatVersion: 2,
       status: CardReviewStatus.reviewed,
@@ -491,6 +601,9 @@ class LearningCard {
       estimatedSeconds: 60,
       mechanic: 'choose',
       family: 'nature',
+      topics: ['everyday_life', 'social_feelings'],
+      gameTypes: ['puzzle_action'],
+      primaryTopic: 'everyday_life',
       graduationKey: 'which_one_is',
       formatVersion: 4,
       status: CardReviewStatus.reviewed,
@@ -513,6 +626,9 @@ class LearningCard {
       estimatedSeconds: 40,
       mechanic: 'drag',
       family: 'nature',
+      topics: ['nature'],
+      gameTypes: ['matching'],
+      primaryTopic: 'nature',
       graduationKey: 'drag_match',
       formatVersion: 3,
       status: CardReviewStatus.reviewed,
@@ -535,6 +651,9 @@ class LearningCard {
       estimatedSeconds: 42,
       mechanic: 'swipe',
       family: 'care',
+      topics: ['everyday_life'],
+      gameTypes: ['puzzle_action'],
+      primaryTopic: 'everyday_life',
       graduationKey: 'dress_steps',
       formatVersion: 3,
       status: CardReviewStatus.reviewed,
@@ -557,6 +676,9 @@ class LearningCard {
       estimatedSeconds: 42,
       mechanic: 'crank',
       family: 'machines',
+      topics: ['how_things_work'],
+      gameTypes: ['puzzle_action'],
+      primaryTopic: 'how_things_work',
       graduationKey: 'gear_train_crank',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -579,6 +701,9 @@ class LearningCard {
       estimatedSeconds: 60,
       mechanic: 'tap',
       family: 'math',
+      topics: ['math'],
+      gameTypes: ['basic_arithmetic'],
+      primaryTopic: 'math',
       graduationKey: 'bus_hop_combine',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -604,6 +729,9 @@ class LearningCard {
       estimatedSeconds: 41,
       mechanic: 'tap',
       family: 'machines',
+      topics: ['how_things_work'],
+      gameTypes: ['facts_explainer'],
+      primaryTopic: 'how_things_work',
       graduationKey: 'evolution_spot_diff',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -629,6 +757,9 @@ class LearningCard {
       estimatedSeconds: 51,
       mechanic: 'tap',
       family: 'machines',
+      topics: ['how_things_work'],
+      gameTypes: ['facts_explainer'],
+      primaryTopic: 'how_things_work',
       graduationKey: 'evolution_spot_diff',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -654,6 +785,9 @@ class LearningCard {
       estimatedSeconds: 42,
       mechanic: 'tap',
       family: 'machines',
+      topics: ['how_things_work'],
+      gameTypes: ['facts_explainer'],
+      primaryTopic: 'how_things_work',
       graduationKey: 'evolution_spot_diff',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -679,6 +813,9 @@ class LearningCard {
       estimatedSeconds: 59,
       mechanic: 'tap',
       family: 'machines',
+      topics: ['how_things_work'],
+      gameTypes: ['facts_explainer'],
+      primaryTopic: 'how_things_work',
       graduationKey: 'evolution_spot_diff',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -704,6 +841,9 @@ class LearningCard {
       estimatedSeconds: 58,
       mechanic: 'tap',
       family: 'math',
+      topics: ['math', 'nature'],
+      gameTypes: ['counting'],
+      primaryTopic: 'math',
       graduationKey: 'tap_to_count',
       formatVersion: 3,
       status: CardReviewStatus.reviewed,
@@ -726,6 +866,9 @@ class LearningCard {
       estimatedSeconds: 41,
       mechanic: 'tap',
       family: 'math',
+      topics: ['math', 'nature'],
+      gameTypes: ['counting'],
+      primaryTopic: 'math',
       graduationKey: 'tap_to_count',
       formatVersion: 3,
       status: CardReviewStatus.reviewed,
@@ -748,6 +891,9 @@ class LearningCard {
       estimatedSeconds: 42,
       mechanic: 'tap',
       family: 'play',
+      topics: ['everyday_life'],
+      gameTypes: ['memory'],
+      primaryTopic: 'everyday_life',
       graduationKey: 'memory_pairs',
       formatVersion: 2,
       status: CardReviewStatus.reviewed,
@@ -770,6 +916,9 @@ class LearningCard {
       estimatedSeconds: 43,
       mechanic: 'trace',
       family: 'math',
+      topics: ['math'],
+      gameTypes: ['drawing_tracing', 'counting'],
+      primaryTopic: 'math',
       graduationKey: 'trace_it',
       formatVersion: 2,
       status: CardReviewStatus.reviewed,
@@ -792,6 +941,9 @@ class LearningCard {
       estimatedSeconds: 46,
       mechanic: 'choose',
       family: 'read-en',
+      topics: ['reading_language'],
+      gameTypes: ['reading_wordplay'],
+      primaryTopic: 'reading_language',
       graduationKey: 'silent_sign_machine',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -814,6 +966,9 @@ class LearningCard {
       estimatedSeconds: 50,
       mechanic: 'choose',
       family: 'math',
+      topics: ['math'],
+      gameTypes: ['basic_algebra'],
+      primaryTopic: 'math',
       graduationKey: 'function_machine_reverse',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -839,6 +994,9 @@ class LearningCard {
       estimatedSeconds: 40,
       mechanic: 'drag',
       family: 'play',
+      topics: ['nature'],
+      gameTypes: ['puzzle_action'],
+      primaryTopic: 'nature',
       graduationKey: 'route_puzzle',
       formatVersion: 2,
       status: CardReviewStatus.reviewed,
@@ -861,6 +1019,9 @@ class LearningCard {
       estimatedSeconds: 55,
       mechanic: 'tap',
       family: 'read-es',
+      topics: ['reading_language'],
+      gameTypes: ['reading_wordplay'],
+      primaryTopic: 'reading_language',
       graduationKey: 'syllable_bridge_hopper',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,
@@ -883,6 +1044,9 @@ class LearningCard {
       estimatedSeconds: 60,
       mechanic: 'watch',
       family: 'read-zh',
+      topics: ['reading_language'],
+      gameTypes: ['reading_wordplay'],
+      primaryTopic: 'reading_language',
       graduationKey: 'hanzi_pictograph_morph',
       formatVersion: 1,
       status: CardReviewStatus.reviewed,

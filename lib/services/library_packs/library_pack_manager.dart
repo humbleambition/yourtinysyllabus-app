@@ -7,12 +7,14 @@ import '../../models/app_settings.dart';
 import '../../models/kid_profile.dart';
 import '../../engine/ladder_gate.dart';
 import '../../models/learning_card.dart';
+import '../../models/taxonomy.dart';
 import '../../storage/offline_storage_manager.dart';
 import '../family_cloud/family_cloud_provider.dart';
 import 'card_recalls.dart';
 import 'library_pack_client.dart';
 import 'library_pack_models.dart';
 import 'library_pack_source.dart';
+import 'taxonomy_tile_cache.dart';
 
 /// Manages Pipeline 1: Public Approved Library Packs served read-only from our
 /// VPS via plain HTTPS `GET` (zero cookies, zero tracking) into Bucket 1.
@@ -57,6 +59,26 @@ class LibraryPackManager {
   /// Recalled cards and the notes a grown-up sees about them.
   late final CardRecallLedger recalls =
       CardRecallLedger(storage: storage, stateDir: stateDir);
+
+  /// Verified offline cache for `/packs/tiles/*.webp` animated & poster tiles.
+  late final TaxonomyTileCache tileCache =
+      TaxonomyTileCache(stateDir: stateDir);
+
+  /// Latest parsed two-axis taxonomy from cached `index.json` (defaults when
+  /// no remote index has been cached yet).
+  PackTaxonomy get taxonomy {
+    final raw = _cachedManifestBodies['index.json'];
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final parsed = PackTaxonomy.tryFromJson(decoded['taxonomy']);
+          if (parsed != null) return parsed;
+        }
+      } catch (_) {}
+    }
+    return PackTaxonomy.defaults;
+  }
 
   final Map<String, LearningCard> _cachedCatalog = {};
   final Map<String, String> _etags = {};
@@ -131,6 +153,7 @@ class LibraryPackManager {
     await _loadCatalog();
     await _loadSyncState();
     await recalls.load();
+    await tileCache.loadExisting();
     await _pruneMissingFromBucket1();
     _initialized = true;
   }
@@ -149,7 +172,7 @@ class LibraryPackManager {
       if (childAge < card.minAge || childAge > card.maxAge) continue;
       // A ladder-locked card cannot be played yet, so it does not fill the bank.
       if (!ladderGate.isUnlocked(card, profile, childAge)) continue;
-      if (!profile.enabledTopics.contains(card.topic)) continue;
+      if (!card.isEnabledForTopics(profile.enabledTopics)) continue;
       if (!_hasEnabledLanguage(card, profile)) continue;
       if (seenIds.contains(card.id)) continue;
       if (card.seriesId != null &&
@@ -257,6 +280,18 @@ class LibraryPackManager {
       packIndex = index;
       // Recalls first, before anything is downloaded on this pass.
       recallChange = await _applyRecalls(index.recalls, now);
+      // Sync verified animated WebP + static poster tiles on the same Wi-Fi pass.
+      if (index.taxonomy != null && !sourceChanged()) {
+        final tileFailures = await tileCache.syncTiles(
+          index.taxonomy!,
+          source: active,
+          httpClient: httpClient,
+          isCancelled: sourceChanged,
+        );
+        for (final entry in tileFailures.entries) {
+          failedIds[entry.key] = entry.value;
+        }
+      }
     } catch (err) {
       return PackSyncReport(
         skippedDueToOffline: err is SocketException,
@@ -288,7 +323,10 @@ class LibraryPackManager {
       }
       if (childAge < summary.minAge || childAge > summary.maxAge) continue;
       if (!summary.excludeFromNormalFeed &&
-          !profile.enabledTopics.contains(summary.topic)) {
+          !profile.enabledTopics.contains(summary.topic) &&
+          !taxonomy
+              .mappedTopicsForLegacy(summary.topic)
+              .any(profile.enabledTopics.contains)) {
         continue;
       }
 
@@ -326,7 +364,7 @@ class LibraryPackManager {
           if (childAge < card.minAge || childAge > card.maxAge) continue;
           if (!card.excludeFromNormalFeed &&
               !summary.excludeFromNormalFeed &&
-              !profile.enabledTopics.contains(card.topic)) {
+              !card.toLearningCard().isEnabledForTopics(profile.enabledTopics)) {
             continue;
           }
           if (!_hasEnabledLanguage(card.toLearningCard(), profile)) continue;
@@ -349,12 +387,6 @@ class LibraryPackManager {
         break;
       }
       if (sourceChanged()) break;
-      final isTransitionBankCard = descriptor.excludeFromNormalFeed;
-      if ((!isTransitionBankCard && bufferedSeconds >= targetSeconds) ||
-          storage.libraryRecords.length >= targetDuration.targetCards) {
-        if (!isTransitionBankCard) continue;
-        break;
-      }
       final alreadyCached = await storage.hasLibraryCard(descriptor.id);
       final sameVersion = descriptor.sha256.isEmpty ||
           _cachedCatalog[descriptor.id]?.sha256 == descriptor.sha256;
@@ -362,6 +394,17 @@ class LibraryPackManager {
           _cachedCatalog.containsKey(descriptor.id) &&
           sameVersion) {
         continue;
+      }
+      // Allow in-place SHA-256 replacement of an already-cached card (for
+      // example after a safety-swapped card ZIP replaces an older copy) even
+      // when the offline bank is at capacity.
+      final isVersionSwap = alreadyCached && !sameVersion;
+      final isTransitionBankCard = descriptor.excludeFromNormalFeed;
+      if (!isVersionSwap &&
+          ((!isTransitionBankCard && bufferedSeconds >= targetSeconds) ||
+              storage.libraryRecords.length >= targetDuration.targetCards)) {
+        if (!isTransitionBankCard) continue;
+        break;
       }
 
       try {
