@@ -1887,6 +1887,7 @@ class _YourTinySyllabusAppState extends State<YourTinySyllabusApp>
               onPreviewStudioCard: _previewStudioCard,
               onSyncFamilyCloud: _syncFamilyCloud,
               familyCloudProviderFactory: widget.familyCloudProviderFactory,
+              googleOAuthService: _googleOAuthService,
               onOpenContributorJoin: () => unawaited(_openJoinContributor()),
               entitlementService: _entitlementService,
               parentGateGuard: _parentGateGuard,

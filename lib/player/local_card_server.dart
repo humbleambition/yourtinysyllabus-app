@@ -383,13 +383,34 @@ class LocalCardServer {
       final spec =
           rangeHeader.substring('bytes='.length).split(',').first.trim();
       final parts = spec.split('-');
-      final start = int.tryParse(parts[0]) ?? 0;
-      final parsedEnd = parts.length > 1 && parts[1].isNotEmpty
-          ? int.tryParse(parts[1])
-          : null;
-      final end = (parsedEnd ?? (totalLength - 1)).clamp(0, totalLength - 1);
+      int? start;
+      int? end;
 
-      if (start < 0 || start >= totalLength || start > end) {
+      if (parts.length == 2) {
+        if (parts[0].isEmpty && parts[1].isNotEmpty) {
+          // Suffix range (e.g., bytes=-500): last N bytes.
+          final suffixLen = int.tryParse(parts[1]);
+          if (suffixLen != null && suffixLen > 0) {
+            start = (totalLength - suffixLen).clamp(0, totalLength - 1);
+            end = totalLength - 1;
+          }
+        } else if (parts[0].isNotEmpty) {
+          final parsedStart = int.tryParse(parts[0]);
+          final parsedEnd = parts[1].isNotEmpty
+              ? int.tryParse(parts[1])
+              : (totalLength - 1);
+          if (parsedStart != null &&
+              parsedEnd != null &&
+              parsedStart >= 0 &&
+              parsedStart < totalLength &&
+              parsedStart <= parsedEnd) {
+            start = parsedStart;
+            end = parsedEnd.clamp(0, totalLength - 1);
+          }
+        }
+      }
+
+      if (start == null || end == null || start > end) {
         res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
         res.headers.set('Content-Range', 'bytes */$totalLength');
         await res.close();

@@ -418,11 +418,13 @@ class _QuickSaveStudioScreenState extends State<QuickSaveStudioScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'Who should see this card?',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
+            if (widget.profiles.length != 1) ...[
+              const Text(
+                'Who should see this card?',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+            ],
             RecipientSelector(
               profiles: widget.profiles,
               selectedRecipientIds: _recipients,

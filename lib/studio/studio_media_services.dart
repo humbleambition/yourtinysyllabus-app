@@ -432,9 +432,47 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
   final Future<Directory> Function() _tempDirProvider;
   final ValueNotifier<bool> _playing = ValueNotifier<bool>(false);
   final Set<String> _ownedTempPaths = <String>{};
+  Timer? _playbackDoneTimer;
   bool _hasStartedPlayback = false;
   bool _disposed = false;
   int _playCounter = 0;
+
+  /// Estimates the playback duration of a PCM WAV buffer in milliseconds.
+  /// Returns `null` if the buffer is not a readable WAV header.
+  static int? estimateWavDurationMs(Uint8List bytes) {
+    if (bytes.length < 44) return null;
+    if (bytes[0] != 0x52 || // R
+        bytes[1] != 0x49 || // I
+        bytes[2] != 0x46 || // F
+        bytes[3] != 0x46 || // F
+        bytes[8] != 0x57 || // W
+        bytes[9] != 0x41 || // A
+        bytes[10] != 0x56 || // V
+        bytes[11] != 0x45) {
+      // E
+      return null;
+    }
+    final data = ByteData.sublistView(bytes);
+    final byteRate = data.getUint32(28, Endian.little);
+    if (byteRate <= 0) return null;
+
+    var dataSize = bytes.length - 44;
+    var offset = 12;
+    while (offset + 8 <= bytes.length) {
+      final isData = bytes[offset] == 0x64 && // d
+          bytes[offset + 1] == 0x61 && // a
+          bytes[offset + 2] == 0x74 && // t
+          bytes[offset + 3] == 0x61; // a
+      final chunkSize = data.getUint32(offset + 4, Endian.little);
+      if (isData) {
+        dataSize = chunkSize;
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize.isOdd ? 1 : 0);
+    }
+    if (dataSize <= 0) return null;
+    return ((dataSize * 1000) / byteRate).round().clamp(150, 120000);
+  }
 
   @override
   bool get isPlaying => _playing.value;
@@ -448,6 +486,7 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
       clip.bytes,
       extension: clip.extension,
       filePath: clip.filePath,
+      durationMs: clip.durationMs,
     );
   }
 
@@ -456,8 +495,11 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
     Uint8List bytes, {
     String extension = '.wav',
     String? filePath,
+    int? durationMs,
   }) async {
     if (_disposed || bytes.isEmpty) return;
+    _playbackDoneTimer?.cancel();
+    _playbackDoneTimer = null;
     await stop();
     if (_disposed) return;
 
@@ -475,9 +517,27 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
         'playVoiceClip',
         <String, Object?>{'path': resolvedPath},
       );
+      if (!_disposed && _playing.value) {
+        final estMs = durationMs ??
+            (extension.toLowerCase() == '.wav'
+                ? estimateWavDurationMs(bytes)
+                : null);
+        if (estMs != null) {
+          _playbackDoneTimer = Timer(
+            Duration(milliseconds: estMs + 150),
+            () {
+              if (!_disposed && _playing.value) {
+                _playing.value = false;
+              }
+            },
+          );
+        }
+      }
     } on MissingPluginException {
       // No native audio player registered in unit/widget tests.
     } catch (_) {
+      _playbackDoneTimer?.cancel();
+      _playbackDoneTimer = null;
       _playing.value = false;
       rethrow;
     }
@@ -508,6 +568,8 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
 
   @override
   Future<void> stop() async {
+    _playbackDoneTimer?.cancel();
+    _playbackDoneTimer = null;
     final shouldInvokeNative = _playing.value || _hasStartedPlayback;
     if (_playing.value) {
       _playing.value = false;
@@ -525,6 +587,8 @@ class PlatformStudioVoicePlayer implements StudioVoicePlayer {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _playbackDoneTimer?.cancel();
+    _playbackDoneTimer = null;
     await stop();
     try {
       await _channel.invokeMethod<void>('disposeAudio');

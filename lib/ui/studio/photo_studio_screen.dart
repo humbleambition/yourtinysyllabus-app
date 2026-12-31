@@ -196,22 +196,48 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
       if (_recordingPhotoVoice) {
         final clip = await _recorder.stopRecording();
         if (!mounted) return;
-        setState(() {
-          _recordingPhotoVoice = false;
-          if (clip != null && clip.bytes.isNotEmpty) {
+        if (clip != null && clip.bytes.isNotEmpty) {
+          setState(() {
+            _recordingPhotoVoice = false;
+            final prevKey = _voiceLabelFile;
             final key = 'audio/voice_label${clip.extension}';
+            if (prevKey != null && prevKey != key) {
+              _audioFiles.remove(prevKey);
+              _audioFilePaths.remove(prevKey);
+            }
             _voiceLabelFile = key;
             _audioFiles[key] = clip.bytes;
             if (clip.filePath != null) {
               _audioFilePaths[key] = clip.filePath!;
+            } else {
+              _audioFilePaths.remove(key);
             }
-          }
-        });
+          });
+        } else {
+          setState(() => _recordingPhotoVoice = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Could not capture audio. Please try recording again.',
+              ),
+            ),
+          );
+        }
       } else {
         await _voicePlayer.stop();
         await _recorder.startRecording();
         if (!mounted) return;
-        setState(() => _recordingPhotoVoice = _recorder.isRecording);
+        final started = _recorder.isRecording;
+        setState(() => _recordingPhotoVoice = started);
+        if (!started) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Microphone is unavailable. Please allow microphone access in Settings.',
+              ),
+            ),
+          );
+        }
       }
     } catch (err) {
       if (!mounted) return;
@@ -1032,14 +1058,25 @@ class _PhotoStudioScreenState extends State<PhotoStudioScreen> {
                         ),
                         const Spacer(),
                         if (hasPhotoVoice && !_recordingPhotoVoice)
-                          IconButton(
-                            key: const ValueKey('photo-studio-voice-play-btn'),
-                            tooltip: 'Play voice greeting',
-                            onPressed: _playPhotoVoiceGreeting,
-                            icon: const Icon(
-                              Icons.play_circle_fill_rounded,
-                              color: Colors.amber,
-                            ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _voicePlayer.playingListenable,
+                            builder: (context, isPlayingVoice, _) {
+                              return IconButton(
+                                key: const ValueKey(
+                                  'photo-studio-voice-play-btn',
+                                ),
+                                tooltip: isPlayingVoice
+                                    ? 'Stop voice greeting'
+                                    : 'Play voice greeting',
+                                onPressed: _playPhotoVoiceGreeting,
+                                icon: Icon(
+                                  isPlayingVoice
+                                      ? Icons.stop_circle_rounded
+                                      : Icons.play_circle_fill_rounded,
+                                  color: Colors.amber,
+                                ),
+                              );
+                            },
                           ),
                         FilledButton.tonalIcon(
                           key: const ValueKey('photo-studio-voice-record-btn'),

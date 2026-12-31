@@ -372,7 +372,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Manual stubs, OAuth labels, and "Zero server middleman" must be gone.
+        // Manual stubs, OAuth labels, "Zero server middleman", "Find Shared",
+        // and "Create Folder" must be gone.
         expect(
           find.text('Managing Parent Google Drive Account'),
           findsNothing,
@@ -386,6 +387,29 @@ void main() {
         expect(
           find.textContaining('Zero server middleman'),
           findsNothing,
+        );
+        expect(find.text('Find Shared'), findsNothing);
+        expect(find.text('Create Folder'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('cloud-discover-shared-btn')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('link-child-folder-kid_leo')),
+          findsNothing,
+        );
+        // Share buttons + Share All Folders show even before Google sign-in.
+        expect(
+          find.byKey(const ValueKey('email-share-child-kid_leo')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('email-share-child-kid_mia')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('share-all-folders-btn')),
+          findsOneWidget,
         );
         expect(
           find.text(
@@ -440,7 +464,7 @@ void main() {
         );
 
         // Share an externally created child folder with parent@gmail.com and
-        // trigger Find Shared auto-discovery.
+        // switch to Contributor role to auto-discover shared folders.
         await multiCloud.shareChildFolderWithEmail(
           folder: const ChildCloudFolderLink(
             profileId: 'shared_mia',
@@ -454,16 +478,16 @@ void main() {
           ),
           email: 'parent@gmail.com',
         );
-        final discoverBtn =
-            find.byKey(const ValueKey('cloud-discover-shared-btn'));
+        final roleSelector =
+            find.byKey(const ValueKey('cloud-role-selector'));
         await tester.scrollUntilVisible(
-          discoverBtn,
+          roleSelector,
           -250,
           scrollable: find.byType(Scrollable).first,
         );
-        await tester.ensureVisible(discoverBtn);
+        await tester.ensureVisible(roleSelector);
         await tester.pumpAndSettle();
-        await tester.tap(discoverBtn);
+        await tester.tap(find.text('Contributor'));
         await tester.pumpAndSettle();
 
         expect(
@@ -474,6 +498,18 @@ void main() {
           latestSettings
               .familyCloudConfig.childFolders['kid_mia']!.isSharedWithMe,
           isTrue,
+        );
+        expect(
+          find.byKey(const ValueKey('google-oauth-refresh-shared-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('email-share-child-kid_leo')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('share-all-folders-btn')),
+          findsNothing,
         );
       },
     );

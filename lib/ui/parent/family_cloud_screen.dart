@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/app_settings.dart';
@@ -388,7 +390,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         widget.providerFactory == null) {
       setState(() {
         _statusMessage =
-            'Connect with Google first to find shared child folders.';
+            'Connect with Google first to load shared child folders.';
         _statusIsError = true;
       });
       return;
@@ -456,7 +458,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'Could not find shared folders: $err';
+        _statusMessage = 'Could not load shared folders: $err';
         _statusIsError = true;
       });
     } finally {
@@ -535,24 +537,60 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
     });
   }
 
-  Future<void> _provisionChildFolder(KidProfile profile) async {
+  Future<ChildCloudFolderLink?> _ensureChildFolderReady(
+    KidProfile profile, {
+    ChildCloudFolderLink? existing,
+  }) async {
+    if (existing != null) return existing;
+
     final cfg = _currentConfig();
     if (_providerType == FamilyCloudProviderType.googleDrive &&
         !_isGoogleConnected &&
         widget.providerFactory == null) {
       setState(() {
         _statusMessage =
-            'Connect with Google above to automatically create ${profile.name}\'s folder.';
+            'Connect with Google above first to share ${profile.name}\'s folder.';
         _statusIsError = true;
       });
-      return;
+      return null;
     }
 
     final provider = _createProvider(cfg);
     try {
       if (provider is FamilyDriveProvisioningAndSharingProvider) {
-        await _provisionGoogleFamilyFolders();
-        return;
+        final kids = widget.settings.profiles
+            .map(
+              (p) => FamilyKidRosterEntry(
+                id: p.id,
+                name: p.name,
+                avatar: p.avatar,
+              ),
+            )
+            .toList();
+        final provisioned = await provider.provisionFamilyFolders(
+          familyName: cfg.familyName,
+          kids: kids,
+          accountEmailHint: _googleEmail,
+          existingRootFolderId:
+              _rootFolderId.isNotEmpty ? _rootFolderId : null,
+        );
+        if (!mounted) return null;
+        setState(() {
+          _enabled = true;
+          _rootFolderId = provisioned.rootFolderId;
+          _rootFolderName = provisioned.rootFolderName;
+          _rootFolderShareUrl = provisioned.rootFolderShareUrl;
+          for (final entry in provisioned.childFolders.entries) {
+            final prev = _childFolders[entry.key];
+            _childFolders[entry.key] =
+                prev != null && prev.sharedWithEmails.isNotEmpty
+                    ? entry.value.copyWith(
+                        sharedWithEmails: prev.sharedWithEmails,
+                      )
+                    : entry.value;
+          }
+        });
+        return _childFolders[profile.id];
       }
       if (provider is ChildFolderCapableCloudProvider) {
         final created = await provider.createOrLinkChildFolder(
@@ -560,28 +598,48 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
           childName: profile.name,
           accountEmailHint: cfg.accountEmailHint,
         );
-        if (!mounted) return;
+        if (!mounted) return null;
         setState(() {
           _enabled = true;
           _childFolders[profile.id] = created;
         });
-        _commitSettings(
-          message:
-              'Created invite-only folder "${created.folderName}" on ${_providerType.displayName}.',
-        );
-        return;
+        return created;
       }
+
+      final endpoint = cfg.endpointUrl.trim();
+      if (endpoint.isEmpty) {
+        if (!mounted) return null;
+        setState(() {
+          _statusMessage =
+              'Connect your cloud drive above first to share ${profile.name}\'s folder.';
+          _statusIsError = true;
+        });
+        return null;
+      }
+      final fallback = ChildCloudFolderLink(
+        profileId: profile.id,
+        childName: profile.name,
+        provider: _providerType,
+        folderId: profile.id,
+        folderName:
+            ChildCloudFolderLink.defaultFolderNameForChild(profile.name),
+        folderShareUrl: endpoint,
+        accountEmailHint: cfg.accountEmailHint,
+        connectedAt: DateTime.now().toUtc(),
+      );
+      if (!mounted) return null;
       setState(() {
-        _statusMessage =
-            'Connect with Google or iCloud to create ${profile.name}\'s folder.';
-        _statusIsError = false;
+        _enabled = true;
+        _childFolders[profile.id] = fallback;
       });
+      return fallback;
     } catch (err) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
-        _statusMessage = 'Could not create folder for ${profile.name}: $err';
+        _statusMessage = 'Could not prepare folder for ${profile.name}: $err';
         _statusIsError = true;
       });
+      return null;
     } finally {
       _disposeProvider(provider);
     }
@@ -589,24 +647,31 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
 
   Future<void> _showEmailShareDialog(
     KidProfile profile,
-    ChildCloudFolderLink linked,
+    ChildCloudFolderLink? linked,
   ) async {
+    final folderName = linked?.folderName ??
+        ChildCloudFolderLink.defaultFolderNameForChild(profile.name);
+    final providerLabel = (linked?.provider ?? _providerType).displayName;
     final email = await showDialog<String>(
       context: context,
       builder: (_) => _ShareChildByEmailDialog(
         title: 'Share ${profile.name}\'s Folder',
         description:
-            'Adds an invite-only collaborator on "${linked.folderName}" (${linked.provider.displayName}). Never creates public-write links.',
+            'Adds an invite-only collaborator on "$folderName" ($providerLabel). Never creates public-write links.',
       ),
     );
     if (email == null || !mounted) return;
 
+    final targetFolder =
+        await _ensureChildFolderReady(profile, existing: linked);
+    if (targetFolder == null || !mounted) return;
+
     final cfg = _currentConfig();
-    final provider = _createProvider(cfg, childFolder: linked);
+    final provider = _createProvider(cfg, childFolder: targetFolder);
     try {
       if (provider is FamilyDriveProvisioningAndSharingProvider) {
         final shareResult = await provider.shareChildFolderWithEmail(
-          folder: linked,
+          folder: targetFolder,
           email: email,
         );
         if (!mounted) return;
@@ -617,7 +682,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
         return;
       }
 
-      final updated = linked.withSharedEmail(email);
+      final updated = targetFolder.withSharedEmail(email);
       setState(() {
         _childFolders[profile.id] = updated;
       });
@@ -636,27 +701,28 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
   }
 
   Future<void> _showShareAllFoldersDialog(List<KidProfile> profiles) async {
-    final linkedEntries = [
-      for (final p in profiles)
-        if (_childFolders[p.id] != null) (profile: p, folder: _childFolders[p.id]!),
-    ];
-    if (linkedEntries.isEmpty) {
-      setState(() {
-        _statusMessage = 'Create or connect child folders before sharing all.';
-        _statusIsError = true;
-      });
-      return;
-    }
+    if (profiles.isEmpty) return;
 
     final email = await showDialog<String>(
       context: context,
       builder: (_) => _ShareChildByEmailDialog(
         title: 'Share All Folders',
         description:
-            'Adds an invite-only collaborator to all ${linkedEntries.length} child folders at once. Never creates public-write links.',
+            'Adds an invite-only collaborator to all ${profiles.length} child folders at once. Never creates public-write links.',
       ),
     );
     if (email == null || !mounted) return;
+
+    if (_providerType == FamilyCloudProviderType.googleDrive &&
+        !_isGoogleConnected &&
+        widget.providerFactory == null) {
+      setState(() {
+        _statusMessage =
+            'Connect with Google above first to share all child folders.';
+        _statusIsError = true;
+      });
+      return;
+    }
 
     setState(() {
       _sharingAll = true;
@@ -664,25 +730,45 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
       _statusIsError = false;
     });
 
+    final hasMissing = profiles.any((p) => _childFolders[p.id] == null);
+    if (hasMissing) {
+      final probe = _createProvider(_currentConfig());
+      final canBulkProvision =
+          probe is FamilyDriveProvisioningAndSharingProvider;
+      _disposeProvider(probe);
+      if (canBulkProvision) {
+        await _provisionGoogleFamilyFolders();
+        if (!mounted) return;
+      }
+    }
+
     var sharedCount = 0;
     final errors = <String>[];
-    final cfg = _currentConfig();
 
-    for (final entry in linkedEntries) {
-      final provider = _createProvider(cfg, childFolder: entry.folder);
+    for (final profile in profiles) {
+      final targetFolder = await _ensureChildFolderReady(
+        profile,
+        existing: _childFolders[profile.id],
+      );
+      if (targetFolder == null) {
+        errors.add('${profile.name}: folder unavailable');
+        continue;
+      }
+      final cfg = _currentConfig();
+      final provider = _createProvider(cfg, childFolder: targetFolder);
       try {
         if (provider is FamilyDriveProvisioningAndSharingProvider) {
           final res = await provider.shareChildFolderWithEmail(
-            folder: entry.folder,
+            folder: targetFolder,
             email: email,
           );
-          _childFolders[entry.profile.id] = res.updatedFolder;
+          _childFolders[profile.id] = res.updatedFolder;
         } else {
-          _childFolders[entry.profile.id] = entry.folder.withSharedEmail(email);
+          _childFolders[profile.id] = targetFolder.withSharedEmail(email);
         }
         sharedCount++;
       } catch (err) {
-        errors.add('${entry.profile.name}: $err');
+        errors.add('${profile.name}: $err');
       } finally {
         _disposeProvider(provider);
       }
@@ -851,6 +937,11 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
             selected: {_role},
             onSelectionChanged: (selection) {
               setState(() => _role = selection.first);
+              if (_role == _FamilyCloudRole.contributor &&
+                  _providerType == FamilyCloudProviderType.googleDrive &&
+                  (_isGoogleConnected || widget.providerFactory != null)) {
+                unawaited(_discoverSharedChildFolders());
+              }
             },
           ),
           const SizedBox(height: 18),
@@ -1056,16 +1147,6 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                         _sharingAll ? 'Sharing...' : 'Share All Folders',
                       ),
                     ),
-                  if (_providerType == FamilyCloudProviderType.googleDrive)
-                    TextButton.icon(
-                      key: const ValueKey('cloud-discover-shared-btn'),
-                      onPressed:
-                          _discovering ? null : _discoverSharedChildFolders,
-                      icon: const Icon(Icons.folder_shared_rounded, size: 18),
-                      label: Text(
-                        _discovering ? 'Searching...' : 'Find Shared',
-                      ),
-                    ),
                 ],
               ),
             ],
@@ -1088,7 +1169,7 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                 child: Text(
                   _isManagingParent
                       ? 'Add a child profile first in the Profiles tab.'
-                      : 'Connect with Google above and tap Find Shared to view child folders.',
+                      : 'Connect with Google above to view child folders shared with your account.',
                 ),
               ),
             )
@@ -1174,27 +1255,17 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            if (linked == null)
-                              OutlinedButton.icon(
-                                key: ValueKey('link-child-folder-${profile.id}'),
-                                onPressed: () => _provisionChildFolder(profile),
-                                icon: const Icon(
-                                  Icons.create_new_folder_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Create Folder'),
-                              )
-                            else ...[
-                              FilledButton.icon(
-                                key: ValueKey('email-share-child-${profile.id}'),
-                                onPressed: () =>
-                                    _showEmailShareDialog(profile, linked),
-                                icon: const Icon(
-                                  Icons.share_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Share'),
+                            FilledButton.icon(
+                              key: ValueKey('email-share-child-${profile.id}'),
+                              onPressed: () =>
+                                  _showEmailShareDialog(profile, linked),
+                              icon: const Icon(
+                                Icons.share_rounded,
+                                size: 18,
                               ),
+                              label: const Text('Share'),
+                            ),
+                            if (linked != null)
                               IconButton(
                                 key:
                                     ValueKey('unlink-child-folder-${profile.id}'),
@@ -1206,7 +1277,6 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                                   color: Color(0xFFDC2626),
                                 ),
                               ),
-                            ],
                           ],
                         ),
                       ],
@@ -1453,6 +1523,16 @@ class _FamilyCloudScreenState extends State<FamilyCloudScreen> {
                         : () => _provisionGoogleFamilyFolders(),
                     icon: const Icon(Icons.create_new_folder_rounded, size: 18),
                     label: const Text('Sync Folders'),
+                  )
+                else
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('google-oauth-refresh-shared-btn'),
+                    onPressed:
+                        _discovering ? null : _discoverSharedChildFolders,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(
+                      _discovering ? 'Refreshing...' : 'Refresh Folders',
+                    ),
                   ),
                 OutlinedButton.icon(
                   key: const ValueKey('google-oauth-signout-btn'),
